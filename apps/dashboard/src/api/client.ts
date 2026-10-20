@@ -134,12 +134,14 @@ export const api = {
   securityScan: (id: string, scanId: string) =>
     request<ScanState>(`/servers/${id}/security/scan/${scanId}`),
   topology: (id: string) => request<Topology>(`/servers/${id}/topology`),
-  metrics: (id: string, query: string, range: string) =>
-    request<MetricsResponse>(`/servers/${id}/metrics?query=${encodeURIComponent(query)}&range=${range}`),
-  logs: (id: string, source?: string, q?: string) => {
+  /** `query` may list several metrics (comma-separated); each series is named after its metric. */
+  metrics: (id: string, query: string, range: string, signal?: AbortSignal) =>
+    request<MetricsResponse>(`/servers/${id}/metrics?query=${encodeURIComponent(query)}&range=${range}`, { signal }),
+  logs: (id: string, source?: string, q?: string, range?: string) => {
     const params = new URLSearchParams();
     if (source) params.set("source", source);
     if (q) params.set("q", q);
+    if (range) params.set("range", range);
     const qs = params.toString();
     return request<LogsResponse>(`/servers/${id}/logs${qs ? `?${qs}` : ""}`);
   },
@@ -158,6 +160,8 @@ export const api = {
     request<SSHSession>(`/servers/${id}/ssh/sessions`, { method: "POST", body: JSON.stringify(body) }),
   setupSSH: (id: string, body: SSHOpenRequest) =>
     request<SSHSetupResult>(`/servers/${id}/ssh/setup`, { method: "POST", body: JSON.stringify(body) }),
+  /** 404 once the shell is gone; used to decide between resuming and re-dialling. */
+  sshSession: (id: string, sid: string) => request<SSHSession>(`/servers/${id}/ssh/sessions/${sid}`),
   closeSSHSession: (id: string, sid: string) =>
     request<{ status: string }>(`/servers/${id}/ssh/sessions/${sid}`, { method: "DELETE" }),
 

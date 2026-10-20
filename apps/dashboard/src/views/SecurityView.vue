@@ -389,7 +389,7 @@ function refHost(url: string): string {
   <div>
     <PageHeader
       title="Security"
-      subtitle="Non-destructive assessment — passive checks over discovery data plus safe, read-only probes of your public endpoints. Pulse reports; it never changes your configuration or exploits anything."
+      subtitle="Non-destructive checks and safe, read-only probes."
     >
       <template #actions>
         <div class="actions">

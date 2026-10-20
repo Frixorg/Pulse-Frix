@@ -69,7 +69,7 @@ const virtualCount = computed(() => all.value.filter((r) => kind(r.name) === "vi
 
 <template>
   <div>
-    <PageHeader title="Network" subtitle="Interfaces, throughput and traffic counters — read from /proc, read-only.">
+    <PageHeader title="Network" subtitle="Interfaces and throughput.">
       <template #actions>
         <RefreshButton :loading="loading" :updated-at="lastUpdated" :disabled="!selected" @refresh="load" />
       </template>

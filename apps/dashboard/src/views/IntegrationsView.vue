@@ -12,7 +12,7 @@ const stack = [
 
 <template>
   <div>
-    <PageHeader title="Integrations" subtitle="The monitoring stack is isolated on pulse-net and never replaces existing monitoring." />
+    <PageHeader title="Integrations" subtitle="Monitoring stack, isolated on pulse-net." />
     <div class="card overflow-x-auto">
       <table class="table">
         <thead><tr><th>Component</th><th>Role</th><th>Exposure</th></tr></thead>

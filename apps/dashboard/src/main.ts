@@ -10,6 +10,7 @@ try {
   const light = localStorage.getItem("pulse-theme") === "light";
   document.documentElement.classList.toggle("light", light);
   document.documentElement.classList.toggle("dark", !light);
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", light ? "#eef1f6" : "#06070a");
 } catch {
   /* ignore */
 }

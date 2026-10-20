@@ -6,7 +6,7 @@ import { api } from "@/api/client";
 <template>
   <CategorizedResourceView
     title="Containers"
-    subtitle="Live container inventory (read-only), grouped by project. Pulse never modifies your containers to monitor them."
+    subtitle="Containers, grouped by project."
     :loader="api.containers"
     :attr-keys="['image', 'state', 'cpu_percent', 'memory_bytes']"
     storage-key="containers"

@@ -37,16 +37,15 @@ async function load() {
   inFlight = true;
   const id = selected.value.id;
   try {
-    const [s, ev, cpuM, memM] = await Promise.all([
+    const [s, ev, m] = await Promise.all([
       api.summary(id),
       api.events(8),
-      api.metrics(id, "cpu", "1h").catch(() => ({ series: [] })),
-      api.metrics(id, "memory", "1h").catch(() => ({ series: [] })),
+      api.metrics(id, "cpu,memory", "1h").catch(() => ({ series: [] as MetricSeries[] })),
     ]);
     summary.value = s;
     events.value = ev.data;
-    cpu.value = cpuM.series;
-    mem.value = memM.series;
+    cpu.value = m.series.filter((x) => x.name === "cpu");
+    mem.value = m.series.filter((x) => x.name === "memory");
     error.value = "";
   } catch (e) {
     // A failed poll keeps the last good numbers on screen rather than blanking
@@ -146,8 +145,8 @@ watch(selected, () => {
       </div>
 
       <div class="grid grid-cols-1 lg:grid-cols-2 gap-3 mb-3">
-        <MetricChart title="CPU (1h)" :series="cpu" :loading="firstLoad" loading-label="1h" />
-        <MetricChart title="Memory (1h)" :series="mem" :loading="firstLoad" loading-label="1h" />
+        <MetricChart title="CPU (1h)" :series="cpu" unit="%" :loading="firstLoad" loading-label="1h" />
+        <MetricChart title="Memory (1h)" :series="mem" unit="%" :loading="firstLoad" loading-label="1h" />
       </div>
 
       <div class="card">

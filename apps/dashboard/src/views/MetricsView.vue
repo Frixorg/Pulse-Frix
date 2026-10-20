@@ -52,7 +52,7 @@ const loading = ref(false);
 const pendingRange = ref<string | null>(null);
 const lastUpdated = ref<number | null>(null);
 const loadError = ref("");
-let reqSeq = 0;
+let inflight: AbortController | null = null;
 
 const allMetrics = [...new Set([...GAUGES.map((g) => g.id), ...DEFAULT_PANELS.flatMap((p) => p.metrics)])];
 
@@ -81,11 +81,17 @@ const panelsOrdered = computed(() => order.value.map((id) => DEFAULT_PANELS.find
 const windowStart = computed(() => now.value - RANGE_MS[range.value]);
 const windowEnd = computed(() => now.value);
 
+// One request carries every metric. A newer load aborts the older one, and the
+// silent poll never starts while a load is in flight — that overlap used to
+// leave the page stuck on "Loading 30d" forever.
 async function load(silent = false) {
   if (!selected.value) return;
+  if (silent && inflight) return;
+  inflight?.abort();
+  const ctrl = new AbortController();
+  inflight = ctrl;
   const id = selected.value.id;
   const wanted = range.value;
-  const seq = ++reqSeq;
 
   if (!silent) {
     loading.value = true;
@@ -93,22 +99,16 @@ async function load(silent = false) {
     loadError.value = "";
   }
   try {
-    const results = await Promise.all(
-      allMetrics.map(async (m) => {
-        const resp = await api.metrics(id, m, wanted).catch(() => ({ series: [] as MetricSeries[] }));
-        return [m, resp.series ?? []] as const;
-      }),
-    );
-    // A slower earlier request must not overwrite a newer one (rapid range
-    // clicking would otherwise land you on the wrong data).
-    if (seq !== reqSeq) return;
+    const resp = await api.metrics(id, allMetrics.join(","), wanted, ctrl.signal);
+    if (ctrl.signal.aborted) return;
     now.value = Date.now();
-    data.value = Object.fromEntries(results);
+    data.value = Object.fromEntries((resp.series ?? []).map((s) => [s.name, [s]]));
     lastUpdated.value = Date.now();
   } catch (e) {
-    if (seq === reqSeq && !silent) loadError.value = e instanceof Error ? e.message : "failed to load metrics";
+    if (!ctrl.signal.aborted && !silent) loadError.value = e instanceof Error ? e.message : "failed to load metrics";
   } finally {
-    if (seq === reqSeq && !silent) {
+    if (inflight === ctrl) {
+      inflight = null;
       loading.value = false;
       pendingRange.value = null;
     }
@@ -116,8 +116,7 @@ async function load(silent = false) {
 }
 
 function setRange(r: string) {
-  if (r === range.value || loading.value) return;
-  range.value = r;
+  if (r !== range.value) range.value = r;
 }
 
 onMounted(() => load());
@@ -129,6 +128,7 @@ onMounted(() => {
 });
 onBeforeUnmount(() => {
   if (timer) clearInterval(timer);
+  inflight?.abort();
 });
 
 function seriesFor(p: Panel): MetricSeries[] {
@@ -154,7 +154,7 @@ function onDrop(target: string) {
   <div>
     <PageHeader
       title="Metrics"
-      subtitle="Live host metrics — CPU (incl. user/system/iowait), load, memory, swap, disk usage + I/O, and bandwidth. Drag panels to reorder."
+      subtitle="Live host metrics. Drag panels to reorder."
     >
       <template #actions>
         <RefreshButton :loading="loading" :updated-at="lastUpdated" :disabled="!selected" @refresh="load()" />
@@ -169,7 +169,6 @@ function onDrop(target: string) {
             :key="r"
             class="range"
             :class="{ on: range === r, pending: pendingRange === r }"
-            :disabled="loading && pendingRange !== r"
             :aria-pressed="range === r"
             @click="setRange(r)"
           >
@@ -351,7 +350,20 @@ function onDrop(target: string) {
 }
 @media (max-width: 560px) {
   .gauges {
-    grid-template-columns: 1fr;
+    gap: 6px;
+  }
+  .gauges :deep(.card) {
+    padding: 8px;
+  }
+  .gauges :deep(.gauge-h) {
+    height: 6.5rem;
+  }
+  .grid {
+    gap: 10px;
+  }
+  .range {
+    padding: 5px 10px;
+    font-size: 12px;
   }
 }
 </style>

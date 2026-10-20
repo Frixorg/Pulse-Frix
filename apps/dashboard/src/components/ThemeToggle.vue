@@ -10,6 +10,8 @@ function apply(light: boolean) {
   const root = document.documentElement;
   root.classList.toggle("light", light);
   root.classList.toggle("dark", !light);
+  // The phone's status and navigation bars follow the theme too.
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", light ? "#eef1f6" : "#06070a");
   try {
     localStorage.setItem("pulse-theme", light ? "light" : "dark");
   } catch {

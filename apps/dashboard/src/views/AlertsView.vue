@@ -142,7 +142,7 @@ watch(selected, loadContainers);
 
 <template>
   <div>
-    <PageHeader title="Alerts" subtitle="Define thresholds on metrics and containers. Breaches fire here with a live pop-up." />
+    <PageHeader title="Alerts" subtitle="Thresholds on metrics and containers." />
 
     <div class="bar">
       <button class="new-alert" type="button" @click="openForm">+ Define an alert</button>

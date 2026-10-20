@@ -39,7 +39,6 @@ var (
 	ErrNoPasswordAuth  = errors.New("this host does not offer password logins for that user")
 	ErrHostKeyMismatch = errors.New("the host key does not match the fingerprint this browser trusted")
 	ErrNotFound        = errors.New("ssh session not found")
-	ErrAlreadyAttached = errors.New("this ssh session is already open in another tab")
 	ErrTooMany         = errors.New("too many open ssh sessions")
 	ErrSessionClosed   = errors.New("the ssh session has ended")
 )
@@ -51,6 +50,12 @@ const (
 	maxSessionsTotal   = 64
 	attachWindow       = 60 * time.Second // time to open the WebSocket after dialling
 	idleLifetime       = 8 * time.Hour    // hard ceiling on a single session
+	// detachGrace keeps a shell alive after its browser transport drops (a
+	// proxy timeout, a phone locking its screen, a page reload) so the tab can
+	// resume it without logging in again.
+	detachGrace = 10 * time.Minute
+	// replaySize is how much recent output a resuming tab can catch up on.
+	replaySize = 256 << 10
 )
 
 // Credentials are supplied by the operator per session and never persisted.
@@ -101,6 +106,11 @@ type Terminal interface {
 }
 
 // Session is one open console. It is owned by exactly one user in one org.
+//
+// A single pump goroutine reads the remote output for the whole life of the
+// session, keeps the last replaySize bytes, and forwards new output to the one
+// attached transport, if any. Transports come and go; the shell stays until it
+// exits, is closed, or sits detached for longer than detachGrace.
 type Session struct {
 	ID          string    `json:"session_id"`
 	OrgID       string    `json:"-"`
@@ -112,21 +122,116 @@ type Session struct {
 	Fingerprint string    `json:"fingerprint"`
 	CreatedAt   time.Time `json:"created_at"`
 
-	mu       sync.Mutex
-	term     Terminal
-	attached bool
-	closed   bool
+	mu         sync.Mutex
+	term       Terminal
+	attached   bool // ever attached
+	closed     bool
+	ended      bool        // the remote shell exited
+	ring       []byte      // the last replaySize bytes of output
+	total      int64       // bytes of output produced so far
+	sub        chan []byte // the attached transport's feed
+	superseded chan []byte // the last feed a newer attach took over from
+	detachedAt time.Time
 }
 
-// Read pulls remote output. It is called from a single pump goroutine.
-func (s *Session) Read(p []byte) (int, error) {
-	s.mu.Lock()
-	t, closed := s.term, s.closed
-	s.mu.Unlock()
-	if closed || t == nil {
-		return 0, ErrSessionClosed
+// pump reads remote output until the shell ends.
+func (s *Session) pump() {
+	buf := make([]byte, 32<<10)
+	for {
+		s.mu.Lock()
+		t := s.term
+		s.mu.Unlock()
+		if t == nil {
+			break
+		}
+		n, err := t.Read(buf)
+		if n > 0 {
+			chunk := make([]byte, n)
+			copy(chunk, buf[:n])
+			s.mu.Lock()
+			s.ring = append(s.ring, chunk...)
+			if over := len(s.ring) - replaySize; over > 0 {
+				s.ring = append([]byte(nil), s.ring[over:]...)
+			}
+			s.total += int64(n)
+			if s.sub != nil {
+				select {
+				case s.sub <- chunk:
+				default:
+					// The transport cannot keep up. Drop it; it resumes from
+					// its offset and catches up from the ring.
+					s.dropSubLocked()
+				}
+			}
+			s.mu.Unlock()
+		}
+		if err != nil {
+			break
+		}
 	}
-	return t.Read(p)
+	s.mu.Lock()
+	s.ended = true
+	s.dropSubLocked()
+	s.mu.Unlock()
+}
+
+func (s *Session) dropSubLocked() {
+	if s.sub != nil {
+		close(s.sub)
+		s.sub = nil
+		s.detachedAt = time.Now()
+	}
+}
+
+// Attach makes the caller the session's one transport and returns its output
+// feed plus the output it missed since byte `offset` (as much as the replay
+// buffer still holds). A newer attach takes over from an older one, whose feed
+// is closed — on a flaky network the old transport is usually already dead
+// without the server knowing yet.
+//
+// from is the output offset the replay starts at; the client counts on from it.
+func (s *Session) Attach(offset int64) (feed <-chan []byte, replay []byte, from int64, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed || s.ended {
+		return nil, nil, 0, ErrSessionClosed
+	}
+	s.superseded = s.sub
+	s.dropSubLocked()
+	start := s.total - int64(len(s.ring))
+	if offset < start || offset > s.total {
+		offset = start
+	}
+	replay = append([]byte(nil), s.ring[offset-start:]...)
+	s.sub = make(chan []byte, 256)
+	s.attached = true
+	return s.sub, replay, offset, nil
+}
+
+// Detach releases the feed returned by Attach, if it is still the current one.
+// The shell keeps running for detachGrace.
+func (s *Session) Detach(feed <-chan []byte) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.sub != nil && (<-chan []byte)(s.sub) == feed {
+		s.dropSubLocked()
+	}
+}
+
+// Superseded reports whether this feed was closed because another tab or
+// transport attached. That transport must not reconnect on its own, or two
+// tabs would keep stealing the session from each other.
+func (s *Session) Superseded(feed <-chan []byte) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.superseded != nil && (<-chan []byte)(s.superseded) == feed
+}
+
+// Ended reports whether the remote shell has exited or the session was closed.
+func (s *Session) Ended() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.ended || s.closed
 }
 
 // Write forwards keystrokes to the remote shell.
@@ -160,6 +265,7 @@ func (s *Session) close() {
 	s.closed = true
 	t := s.term
 	s.term = nil
+	s.dropSubLocked()
 	s.mu.Unlock()
 	if t != nil {
 		_ = t.Close()
@@ -240,6 +346,7 @@ func (m *Manager) Open(ctx context.Context, orgID, userID, serverID string, c Cr
 	m.mu.Lock()
 	m.sessions[id] = s
 	m.mu.Unlock()
+	go s.pump()
 	return s, fingerprint, nil
 }
 
@@ -263,21 +370,6 @@ func (m *Manager) Get(orgID, userID, id string) (*Session, bool) {
 		return nil, false
 	}
 	return s, true
-}
-
-// Attach claims a session for one WebSocket. A session can only be attached
-// once — a second tab gets ErrAlreadyAttached rather than a split terminal.
-func (m *Manager) Attach(s *Session) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.closed {
-		return ErrSessionClosed
-	}
-	if s.attached {
-		return ErrAlreadyAttached
-	}
-	s.attached = true
-	return nil
 }
 
 // CloseSession ends a session and forgets it.
@@ -325,7 +417,8 @@ func (m *Manager) checkQuota(userID string) error {
 }
 
 // reap closes sessions nobody ever attached to (a dialled connection whose tab
-// was closed before the WebSocket opened) and sessions past the hard ceiling.
+// was closed before the WebSocket opened), sessions left detached for longer
+// than detachGrace, ended ones, and sessions past the hard ceiling.
 func (m *Manager) reap() {
 	t := time.NewTicker(30 * time.Second)
 	defer t.Stop()
@@ -339,8 +432,9 @@ func (m *Manager) reap() {
 			for id, s := range m.sessions {
 				s.mu.Lock()
 				stale := (!s.attached && now.Sub(s.CreatedAt) > attachWindow) ||
+					(s.attached && s.sub == nil && now.Sub(s.detachedAt) > detachGrace) ||
 					now.Sub(s.CreatedAt) > idleLifetime ||
-					s.closed
+					s.closed || s.ended
 				s.mu.Unlock()
 				if stale {
 					delete(m.sessions, id)

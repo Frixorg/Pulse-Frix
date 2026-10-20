@@ -163,7 +163,22 @@ func Dial(ctx context.Context, c Credentials, cols, rows int) (Terminal, string,
 		_ = session.Wait()
 		_ = pw.Close()
 	}()
+	go keepAlive(client)
 	return term, fingerprint, nil
+}
+
+// keepAlive pings the host so NAT gateways and firewalls between the control
+// plane and the host do not drop an idle shell, and so a dead link is noticed.
+// It stops once the client is closed.
+func keepAlive(client *gossh.Client) {
+	t := time.NewTicker(30 * time.Second)
+	defer t.Stop()
+	for range t.C {
+		if _, _, err := client.SendRequest("keepalive@openssh.com", true, nil); err != nil {
+			_ = client.Close()
+			return
+		}
+	}
 }
 
 // setupScript is run once on the host, over the connection the operator just

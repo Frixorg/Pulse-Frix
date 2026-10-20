@@ -25,7 +25,7 @@ watch(selected, load);
 
 <template>
   <div>
-    <PageHeader title="Infrastructure" subtitle="Detector health — Pulse degrades gracefully when an integration is unavailable." />
+    <PageHeader title="Infrastructure" subtitle="Detector health." />
     <EmptyState v-if="detectors.length === 0" title="No discovery data yet" />
     <div v-else class="card overflow-x-auto">
       <table class="table">

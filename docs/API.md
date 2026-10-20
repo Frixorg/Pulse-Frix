@@ -174,9 +174,15 @@ Domain checks pass through the [SSRF guard](./THREAT_MODEL.md#t5-ssrf).
 
 ### Metrics — `/api/v1/metrics`
 
-`GET /servers/{id}/metrics?query=<name>&range=1h|6h|24h|7d|30d|custom` — the API
-abstracts Prometheus; the dashboard never speaks PromQL. Only metrics that actually
-exist are returned; the API never invents metrics.
+`GET /servers/{id}/metrics?query=<name>[,<name>…]&range=1h|6h|24h|7d|30d|custom` — the API
+abstracts Prometheus; the dashboard never speaks PromQL. Several metrics can be asked
+for at once; each returned series is named after its metric. Long ranges are
+downsampled to at most 1500 points per series. History is kept for 35 days. Only
+metrics that actually exist are returned; the API never invents metrics.
+
+`GET /servers/{id}/logs?range=1h|6h|24h|7d|30d&source=<container>&q=<text>` — stored
+container log lines (kept 35 days), oldest first, capped to the newest 2000
+matches (`truncated: true` when the cap was hit).
 
 ### Alerts & events — `/api/v1/alerts`, `/api/v1/events`
 

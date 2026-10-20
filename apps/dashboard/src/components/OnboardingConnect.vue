@@ -61,7 +61,7 @@ onBeforeUnmount(() => {
   <div>
     <PageHeader
       title="Connect your first server"
-      subtitle="Two minutes: generate a key, run one command on your VPS, and your infrastructure appears here — read-only, non-destructive."
+      subtitle="Generate a key, run one command on your VPS — read-only."
     />
 
     <div class="space-y-3 max-w-3xl">

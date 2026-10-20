@@ -3,9 +3,9 @@ defineProps<{ title: string; subtitle?: string }>();
 </script>
 
 <template>
-  <div class="mb-5">
-    <h1 class="text-lg font-semibold tracking-tight">{{ title }}</h1>
-    <p v-if="subtitle" class="text-sm text-muted mt-0.5">{{ subtitle }}</p>
-    <div class="mt-3"><slot name="actions" /></div>
+  <div class="mb-4 sm:mb-5">
+    <h1 class="text-base sm:text-lg font-semibold tracking-tight">{{ title }}</h1>
+    <p v-if="subtitle" class="text-xs sm:text-sm text-muted mt-0.5">{{ subtitle }}</p>
+    <div class="mt-2 sm:mt-3 empty:hidden"><slot name="actions" /></div>
   </div>
 </template>

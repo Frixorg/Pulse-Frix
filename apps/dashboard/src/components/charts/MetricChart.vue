@@ -80,7 +80,8 @@ function render() {
           detail: {
             valueAnimation: true,
             offsetCenter: [0, 0],
-            fontSize: 26,
+            // Scales down so "100%" still fits a gauge three-across on a phone.
+            fontSize: Math.round(Math.max(15, Math.min(26, chart.getWidth() / 6))),
             fontWeight: 700,
             fontFamily: "Space Grotesk, sans-serif",
             color: css("--pulse-text", "#eaf0f7"),
@@ -147,6 +148,7 @@ function render() {
 
 function resize() {
   chart?.resize();
+  if (props.type === "gauge") render(); // its label size follows the width
 }
 onMounted(() => {
   if (el.value) {
@@ -201,9 +203,10 @@ const isEmpty = computed(() => !props.series.some((s) => s.points.length > 0));
 <style scoped>
 .card-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 4px 10px;
   margin-bottom: 8px;
   min-height: 18px;
 }

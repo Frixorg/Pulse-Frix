@@ -146,6 +146,7 @@ func (s *Server) Handler() http.Handler {
 	// connect-src and therefore blocks wss:// (see handlers_ssh_stream.go).
 	mux.HandleFunc("GET /api/v1/servers/{id}/ssh/sessions/{sid}/stream", s.requirePerm(rbac.SSHExec, s.handleSSHStream))
 	mux.HandleFunc("POST /api/v1/servers/{id}/ssh/sessions/{sid}/input", s.requirePerm(rbac.SSHExec, s.handleSSHInput))
+	mux.HandleFunc("GET /api/v1/servers/{id}/ssh/sessions/{sid}", s.requirePerm(rbac.SSHExec, s.handleSSHGet))
 	mux.HandleFunc("DELETE /api/v1/servers/{id}/ssh/sessions/{sid}", s.requirePerm(rbac.SSHExec, s.handleSSHClose))
 
 	// Agents & enrollment

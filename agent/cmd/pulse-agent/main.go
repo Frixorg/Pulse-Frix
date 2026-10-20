@@ -16,6 +16,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"sync"
 	"syscall"
 	"time"
 
@@ -57,7 +58,8 @@ func main() {
 		discovery.WithIdentity(cfg.Identity.InstallationID, cfg.Identity.ServerID),
 	)
 	collector := metrics.NewCollector()
-	buffer := cache.New(4096)
+	// ~3 days of 15s samples, so a long control-plane outage leaves no gap.
+	buffer := cache.New(17280)
 
 	var enrol *enrollment
 	if cfg.Mode == config.ModeCloud {
@@ -100,14 +102,17 @@ func main() {
 	// Run an initial discovery immediately.
 	runDiscovery(ctx, logger, engine, enrol, stateDir)
 
+	// Metrics are sampled and shipped on goroutines of their own: a control
+	// plane that hangs used to block this loop for 25s per send, so samples
+	// simply were not taken and the outage became a hole in the history.
+	go sampleMetrics(ctx, cfg, collector, enrol, buffer, stateDir)
+
 	discoveryTicker := time.NewTicker(cfg.DiscoveryEvery)
-	metricsTicker := time.NewTicker(cfg.MetricsEvery)
 	logsTicker := time.NewTicker(20 * time.Second)
 	// Ticks on its own schedule so an agent that has no usable credential keeps
 	// trying to get one even while every send is failing.
 	credentialTicker := time.NewTicker(credentialRetryEvery)
 	defer discoveryTicker.Stop()
-	defer metricsTicker.Stop()
 	defer logsTicker.Stop()
 	defer credentialTicker.Stop()
 
@@ -118,8 +123,8 @@ func main() {
 			return
 
 		case <-credentialTicker.C:
-			if enrol != nil && !enrol.ready() && enrol.due() {
-				enrol.attempt(ctx)
+			if enrol != nil {
+				enrol.retryCredential(ctx)
 			}
 
 		case <-discoveryTicker.C:
@@ -136,22 +141,44 @@ func main() {
 					cancel()
 				}
 			}
+		}
+	}
+}
 
-		case <-metricsTicker.C:
+// sampleMetrics takes a sample every interval, always, and queues it. Shipping
+// runs separately, newest first, so neither a slow nor a dead control plane
+// costs a single sample (up to the buffer's capacity).
+func sampleMetrics(ctx context.Context, cfg *config.Config, collector *metrics.Collector, enrol *enrollment, buffer *cache.RingBuffer, stateDir string) {
+	kick := make(chan struct{}, 1)
+	if enrol != nil {
+		go func() {
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-kick:
+					flushBuffer(ctx, enrol.logger, enrol, buffer)
+				}
+			}
+		}()
+	}
+	t := time.NewTicker(cfg.MetricsEvery)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
 			sample := collector.Sample()
 			writeJSON(filepath.Join(stateDir, "metrics.json"), sample)
-			if enrol != nil {
-				sendCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
-				if err := enrol.send(sendCtx, "metrics", sample); err != nil {
-					// Offline-first: buffer and keep going. Never stop monitoring.
-					payload, _ := json.Marshal(sample)
-					buffer.Push(cache.Item{Priority: cache.PriorityHistorical, Payload: payload})
-					logger.Warn("metrics send failed; buffered locally",
-						"error", err, "buffered", buffer.Len())
-				} else {
-					flushBuffer(sendCtx, logger, enrol, buffer)
-				}
-				cancel()
+			if enrol == nil {
+				continue
+			}
+			payload, _ := json.Marshal(sample)
+			buffer.Push(cache.Item{Priority: cache.PriorityHistorical, Payload: payload})
+			select {
+			case kick <- struct{}{}:
+			default: // a flush is already running; it will pick this up next time
 			}
 		}
 	}
@@ -167,6 +194,9 @@ func main() {
 // buffer fills, the dashboard shows no servers at all, and nothing in the agent
 // ever tries to put it right.
 type enrollment struct {
+	// mu serialises sends and credential repair: the metrics shipper and the
+	// main loop both send.
+	mu     sync.Mutex
 	cfg    *config.Config
 	logger *slog.Logger
 	signer ed25519.PrivateKey
@@ -292,6 +322,8 @@ func (e *enrollment) adopt(resp *protocol.EnrollResponse, msg string) {
 // it. One retry is enough: either the re-bind worked and the second attempt
 // goes through, or it did not and the caller buffers exactly as it always has.
 func (e *enrollment) send(ctx context.Context, msgType string, body any) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
 	err := e.client.Send(ctx, msgType, body)
 	if !errors.Is(err, protocol.ErrUnauthorized) {
 		return err
@@ -301,6 +333,15 @@ func (e *enrollment) send(ctx context.Context, msgType string, body any) error {
 		return err
 	}
 	return e.client.Send(ctx, msgType, body)
+}
+
+// retryCredential is the periodic attempt to get a usable credential back.
+func (e *enrollment) retryCredential(ctx context.Context) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if !e.ready() && e.due() {
+		e.attempt(ctx)
+	}
 }
 
 // hostFingerprint is the small, non-identifying description the control plane
@@ -327,19 +368,50 @@ func runDiscovery(ctx context.Context, logger *slog.Logger, engine *discovery.En
 	}
 }
 
+// flushBufferBatch bounds one flush, so a large backlog drains over several
+// cycles (and under the control plane's ingest rate limit) instead of
+// stalling the metrics loop.
+const flushBufferBatch = 80
+
 func flushBuffer(ctx context.Context, logger *slog.Logger, enrol *enrollment, buffer *cache.RingBuffer) {
 	items := buffer.Drain()
-	for _, it := range items {
+	if len(items) == 0 {
+		return
+	}
+	// The newest sample goes first so the dashboard's live numbers recover at
+	// once; the backlog follows oldest-first. The API files each sample under
+	// its own timestamp, so order on the wire does not matter.
+	order := append([]cache.Item{items[len(items)-1]}, items[:len(items)-1]...)
+	sent := 0
+	for i, it := range order {
+		if i >= flushBufferBatch {
+			requeue(buffer, order[i:])
+			break
+		}
 		var raw json.RawMessage = it.Payload
-		if err := enrol.send(ctx, "metrics", raw); err != nil {
-			// Put it back and stop; try again next cycle.
-			buffer.Push(it)
-			logger.Warn("buffer flush interrupted", "error", err, "remaining", buffer.Len())
+		sendCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		err := enrol.send(sendCtx, "metrics", raw)
+		cancel()
+		if err != nil {
+			// Put back everything unsent, in time order; try again next cycle.
+			if i == 0 {
+				requeue(buffer, items)
+			} else {
+				requeue(buffer, order[i:])
+			}
+			logger.Warn("metrics send failed; buffered locally", "error", err, "buffered", buffer.Len())
 			return
 		}
+		sent++
 	}
-	if len(items) > 0 {
-		logger.Info("flushed buffered metrics", "count", len(items))
+	if sent > 1 {
+		logger.Info("flushed buffered metrics", "count", sent, "remaining", buffer.Len())
+	}
+}
+
+func requeue(buffer *cache.RingBuffer, items []cache.Item) {
+	for _, it := range items {
+		buffer.Push(it)
 	}
 }
 

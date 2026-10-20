@@ -15,6 +15,7 @@ import (
 
 	"github.com/frix-me/pulse/api/internal/auth"
 	"github.com/frix-me/pulse/api/internal/model"
+	"github.com/frix-me/pulse/api/internal/store"
 )
 
 // supportedProtocols is the server's accepted protocol version range.
@@ -142,11 +143,15 @@ func (s *Server) handleIngest(w http.ResponseWriter, r *http.Request) {
 		_ = s.store.SaveDiscovery(agent.OrgID, agent.ServerID, env.Body)
 		_ = s.store.EnsureServer(agent.OrgID, agent.ServerID, hostnameFromSnapshot(env.Body), now, model.HealthHealthy)
 	case "metrics":
-		_ = s.store.SaveMetrics(agent.OrgID, agent.ServerID, env.Body)
-		_ = s.store.AppendMetricSample(agent.OrgID, agent.ServerID, now, env.Body)
+		ts, live := sampleTime(r, env.Body, now)
+		if live {
+			_ = s.store.SaveMetrics(agent.OrgID, agent.ServerID, env.Body)
+		}
+		_ = s.store.AppendMetricSample(agent.OrgID, agent.ServerID, ts, env.Body)
 		_ = s.store.EnsureServer(agent.OrgID, agent.ServerID, "", now, model.HealthHealthy)
 	case "logs":
 		_ = s.store.SaveLogs(agent.OrgID, agent.ServerID, env.Body)
+		_ = s.store.AppendLogs(agent.OrgID, agent.ServerID, logLines(env.Body, now))
 		_ = s.store.EnsureServer(agent.OrgID, agent.ServerID, "", now, model.HealthHealthy)
 	case "heartbeat", "hello", "health":
 		_ = s.store.EnsureServer(agent.OrgID, agent.ServerID, "", now, model.HealthHealthy)
@@ -155,6 +160,50 @@ func (s *Server) handleIngest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	JSON(w, http.StatusAccepted, map[string]string{"status": "accepted"})
+}
+
+// sampleTime places a metrics sample on the control plane's clock and reports
+// whether it is live. A sample the agent buffered while offline is replayed
+// later; stamping it with the ingest time piled the whole outage onto one
+// instant and left the real window empty. Its age is measured on the AGENT's clock (sample timestamp vs
+// the signed request timestamp), so agent clock skew does not matter.
+func sampleTime(r *http.Request, body json.RawMessage, now time.Time) (time.Time, bool) {
+	var smp struct {
+		Timestamp time.Time `json:"timestamp"`
+	}
+	sentMillis, err := strconv.ParseInt(r.Header.Get("X-Pulse-Timestamp"), 10, 64)
+	if err != nil || json.Unmarshal(body, &smp) != nil || smp.Timestamp.IsZero() {
+		return now, true
+	}
+	age := time.UnixMilli(sentMillis).Sub(smp.Timestamp)
+	if age < 0 {
+		age = 0
+	}
+	if age > store.HistoryRetention {
+		age = store.HistoryRetention
+	}
+	// Only a fresh sample may replace the "now" values; the agent sends its
+	// newest sample before any backlog.
+	return now.Add(-age), age < 20*time.Second
+}
+
+// logLines turns an agent log batch into history rows.
+func logLines(body json.RawMessage, now time.Time) []store.LogLine {
+	var batch struct {
+		Entries []logEntry `json:"entries"`
+	}
+	if json.Unmarshal(body, &batch) != nil {
+		return nil
+	}
+	out := make([]store.LogLine, 0, len(batch.Entries))
+	for _, e := range batch.Entries {
+		ts, err := time.Parse(time.RFC3339Nano, e.Time)
+		if err != nil {
+			ts = now
+		}
+		out = append(out, store.LogLine{TS: ts.UTC(), Source: e.Source, Stream: e.Stream, Message: e.Message})
+	}
+	return out
 }
 
 func (s *Server) handleRevokeAgent(w http.ResponseWriter, r *http.Request) {

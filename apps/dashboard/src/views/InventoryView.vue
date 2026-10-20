@@ -63,7 +63,7 @@ function owner(item: InventoryItem): string {
   <div>
     <PageHeader
       title="Inventory"
-      subtitle="Every workload on this server, host and containerised, with its listening ports."
+      subtitle="Every workload and its ports."
     >
       <template #actions>
         <RefreshButton

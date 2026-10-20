@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -250,8 +251,10 @@ func (s *Server) handleSSHAttach(w http.ResponseWriter, r *http.Request) {
 		Fail(w, r, http.StatusBadRequest, CodeValidation, "this endpoint expects a websocket upgrade")
 		return
 	}
-	if err := s.ssh.Attach(sess); err != nil {
-		Fail(w, r, http.StatusConflict, CodeValidation, err.Error())
+	offset, _ := strconv.ParseInt(r.URL.Query().Get("offset"), 10, 64)
+	feed, replay, from, err := sess.Attach(offset)
+	if err != nil {
+		Fail(w, r, http.StatusGone, CodeValidation, err.Error())
 		return
 	}
 
@@ -259,36 +262,41 @@ func (s *Server) handleSSHAttach(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		// The handshake failed; there is no usable connection left to answer on.
 		s.logger.Warn("ssh console: websocket upgrade failed", "error", err, "request_id", RequestID(r.Context()))
-		s.ssh.CloseSession(sess)
+		sess.Detach(feed)
 		return
 	}
 
 	_ = conn.WriteText(mustJSON(map[string]any{
 		"type": "status", "state": "connected",
 		"host": sess.Host, "port": sess.Port, "username": sess.User,
-		"fingerprint": sess.Fingerprint,
+		"fingerprint": sess.Fingerprint, "from": from,
 	}))
 
 	done := make(chan struct{})
 
-	// Remote -> browser.
+	// Remote -> browser: what the tab missed, then live output.
 	go func() {
 		defer close(done)
-		buf := make([]byte, 32<<10)
-		for {
-			n, rerr := sess.Read(buf)
-			if n > 0 {
-				if werr := conn.WriteBinary(buf[:n]); werr != nil {
-					return
-				}
-			}
-			if rerr != nil {
-				_ = conn.WriteText(mustJSON(map[string]any{
-					"type": "exit", "message": "session ended",
-				}))
-				conn.CloseWith(wsx.CloseNormal, "session ended")
+		if len(replay) > 0 {
+			if conn.WriteBinary(replay) != nil {
 				return
 			}
+		}
+		for chunk := range feed {
+			if conn.WriteBinary(chunk) != nil {
+				return
+			}
+		}
+		switch {
+		case sess.Ended():
+			_ = conn.WriteText(mustJSON(map[string]any{"type": "exit", "message": "session ended"}))
+			conn.CloseWith(wsx.CloseNormal, "session ended")
+		case sess.Superseded(feed):
+			_ = conn.WriteText(mustJSON(map[string]any{"type": "detached", "message": "this console was opened in another tab"}))
+			conn.CloseWith(wsx.CloseNormal, "taken over")
+		default:
+			// Dropped for falling behind; the tab resumes from its offset.
+			conn.CloseWith(wsx.CloseNormal, "resume")
 		}
 	}()
 
@@ -343,12 +351,14 @@ readLoop:
 		}
 	}
 
-	// Close the terminal first: the remote->browser pump is blocked in
-	// sess.Read() and only unblocks once the SSH session goes away. Waiting on
-	// `done` before that would hang this handler on an idle shell.
-	s.ssh.CloseSession(sess)
+	// The transport is gone, not necessarily the shell: it stays alive for a
+	// grace period so the tab can resume without logging in again.
+	sess.Detach(feed)
 	_ = conn.Close()
 	<-done
+	if !sess.Ended() {
+		return
+	}
 	s.audit.Record(p.OrgID, p.Email, "ssh.disconnect", "success", clientIP(r), map[string]any{
 		"session": sess.ID, "host": sess.Host, "port": sess.Port, "username": sess.User,
 		"duration_sec": int(time.Since(sess.CreatedAt).Seconds()),
@@ -356,6 +366,19 @@ readLoop:
 }
 
 // handleSSHClose ends a session from the UI ("Disconnect").
+// handleSSHGet lets a tab whose transport dropped check that its shell is
+// still alive before resuming it — a 404 means log in again, a network error
+// means wait and retry.
+func (s *Server) handleSSHGet(w http.ResponseWriter, r *http.Request) {
+	p := s.principal(r)
+	sess, ok := s.ssh.Get(p.OrgID, p.UserID, r.PathValue("sid"))
+	if !ok || sess.Ended() {
+		Fail(w, r, http.StatusNotFound, CodeNotFound, "ssh session not found or already closed")
+		return
+	}
+	JSON(w, http.StatusOK, sess)
+}
+
 func (s *Server) handleSSHClose(w http.ResponseWriter, r *http.Request) {
 	p := s.principal(r)
 	sess, ok := s.ssh.Get(p.OrgID, p.UserID, r.PathValue("sid"))

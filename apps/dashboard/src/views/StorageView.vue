@@ -63,7 +63,7 @@ function barTone(pct: number) {
   <div>
     <PageHeader
       title="Storage"
-      subtitle="Filesystems and per-project disk usage. Pulse caps its own storage and never fills your disk."
+      subtitle="Filesystems and disk usage per project."
     />
     <EmptyState v-if="fsRows.length === 0 && projRows.length === 0" title="No filesystems discovered" />
     <template v-else>
@@ -117,7 +117,7 @@ function barTone(pct: number) {
       </div>
 
       <!-- Storage by project: attributes disk use to real Compose projects -->
-      <div v-if="projRows.length" class="card mb">
+      <div v-if="projRows.length" class="card mb overflow-x-auto">
         <div class="card-title-row">
           <div class="card-title">Storage by project</div>
           <span class="legend2"><i class="sw vol"></i>volumes <i class="sw wr"></i>container layers</span>

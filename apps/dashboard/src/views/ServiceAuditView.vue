@@ -105,7 +105,7 @@ function reclaimSummary(f: AuditFinding): string {
   <div>
     <PageHeader
       title="Service Audit"
-      subtitle="How your services connect, and which ones nothing appears to need."
+      subtitle="How services connect, and which look unused."
     >
       <template #actions>
         <RefreshButton

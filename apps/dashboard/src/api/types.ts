@@ -345,6 +345,7 @@ export interface LogEntry {
 export interface LogsResponse {
   sources: string[];
   entries: LogEntry[];
+  truncated?: boolean;
 }
 
 export interface Topology {

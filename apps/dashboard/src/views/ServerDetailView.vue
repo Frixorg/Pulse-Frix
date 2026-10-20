@@ -32,13 +32,10 @@ async function loadCharts() {
   chartsLoading.value = true;
   pendingRange.value = wanted;
   try {
-    const [cpuM, netM] = await Promise.all([
-      api.metrics(props.id, "cpu", wanted).catch(() => ({ series: [] })),
-      api.metrics(props.id, "network", wanted).catch(() => ({ series: [] })),
-    ]);
+    const m = await api.metrics(props.id, "cpu,network", wanted).catch(() => ({ series: [] as MetricSeries[] }));
     if (seq !== chartSeq) return; // a newer range won
-    cpu.value = cpuM.series;
-    net.value = netM.series;
+    cpu.value = m.series.filter((x) => x.name === "cpu");
+    net.value = m.series.filter((x) => x.name === "network");
   } finally {
     if (seq === chartSeq) {
       chartsLoading.value = false;

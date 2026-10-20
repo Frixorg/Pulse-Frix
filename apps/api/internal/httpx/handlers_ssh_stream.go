@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"strconv"
 	"time"
 )
 
@@ -32,7 +33,8 @@ import (
 const sseHeartbeat = 20 * time.Second
 
 // handleSSHStream streams terminal output over SSE. Like the WebSocket handler
-// it claims the session, so only one transport can be attached at a time.
+// it takes the session over, so only one transport is attached at a time, and
+// ?offset= resumes after a dropped connection.
 func (s *Server) handleSSHStream(w http.ResponseWriter, r *http.Request) {
 	p := s.principal(r)
 	sess, ok := s.ssh.Get(p.OrgID, p.UserID, r.PathValue("sid"))
@@ -45,14 +47,20 @@ func (s *Server) handleSSHStream(w http.ResponseWriter, r *http.Request) {
 		Fail(w, r, http.StatusInternalServerError, CodeInternal, "streaming is not supported here")
 		return
 	}
-	if err := s.ssh.Attach(sess); err != nil {
-		Fail(w, r, http.StatusConflict, CodeValidation, err.Error())
+	offset, _ := strconv.ParseInt(r.URL.Query().Get("offset"), 10, 64)
+	feed, replay, from, err := sess.Attach(offset)
+	if err != nil {
+		Fail(w, r, http.StatusGone, CodeValidation, err.Error())
 		return
 	}
-	// Recorded however the stream ends: the shell exited, the browser navigated
-	// away, or the connection dropped.
+	// The transport is gone, not necessarily the shell: it stays alive for a
+	// grace period so the tab can resume without logging in again. Only a
+	// finished shell is recorded as a disconnect.
 	defer func() {
-		s.ssh.CloseSession(sess)
+		sess.Detach(feed)
+		if !sess.Ended() {
+			return
+		}
 		s.audit.Record(p.OrgID, p.Email, "ssh.disconnect", "success", clientIP(r), map[string]any{
 			"session": sess.ID, "host": sess.Host, "port": sess.Port, "username": sess.User,
 			"transport": "http", "duration_sec": int(time.Since(sess.CreatedAt).Seconds()),
@@ -77,43 +85,30 @@ func (s *Server) handleSSHStream(w http.ResponseWriter, r *http.Request) {
 
 	writeEvent(w, flusher, "status", mustJSON(map[string]any{
 		"state": "connected", "host": sess.Host, "port": sess.Port,
-		"username": sess.User, "fingerprint": sess.Fingerprint, "transport": "http",
+		"username": sess.User, "fingerprint": sess.Fingerprint, "transport": "http", "from": from,
 	}))
+	if len(replay) > 0 {
+		writeEvent(w, flusher, "data", []byte(base64.StdEncoding.EncodeToString(replay)))
+	}
 
 	ctx := r.Context()
-	chunks := make(chan []byte, 16)
-
-	// One reader goroutine; this handler is the only writer to w.
-	go func() {
-		defer close(chunks)
-		buf := make([]byte, 32<<10)
-		for {
-			n, err := sess.Read(buf)
-			if n > 0 {
-				chunk := make([]byte, n)
-				copy(chunk, buf[:n])
-				select {
-				case chunks <- chunk:
-				case <-ctx.Done():
-					return
-				}
-			}
-			if err != nil {
-				return
-			}
-		}
-	}()
-
 	ticker := time.NewTicker(sseHeartbeat)
 	defer ticker.Stop()
 
 	for {
 		select {
-		case <-ctx.Done(): // the browser navigated away or closed the stream
+		case <-ctx.Done(): // the browser navigated away or the connection dropped
 			return
-		case chunk, open := <-chunks:
+		case chunk, open := <-feed:
 			if !open {
-				writeEvent(w, flusher, "exit", []byte(`{"message":"session ended"}`))
+				switch {
+				case sess.Ended():
+					writeEvent(w, flusher, "exit", []byte(`{"message":"session ended"}`))
+				case sess.Superseded(feed):
+					writeEvent(w, flusher, "detached", []byte(`{"message":"this console was opened in another tab"}`))
+				default:
+					writeEvent(w, flusher, "resume", []byte(`{}`))
+				}
 				return
 			}
 			// Terminal output is arbitrary bytes; SSE is a line protocol.

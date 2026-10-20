@@ -14,6 +14,9 @@ const { selected } = storeToRefs(servers);
 const sources = ref<string[]>([]);
 const source = ref("");
 const q = ref("");
+const range = ref("1h");
+const rangeOptions = ["1h", "6h", "24h", "7d", "30d"].map((r) => ({ value: r, label: `Last ${r}` }));
+const truncated = ref(false);
 const entries = ref<LogEntry[]>([]);
 const live = ref(true);
 const loading = ref(false);
@@ -35,9 +38,10 @@ async function load(scroll = true) {
   if (!selected.value) return;
   loading.value = true;
   try {
-    const resp = await api.logs(selected.value.id, source.value, q.value);
+    const resp = await api.logs(selected.value.id, source.value, q.value, range.value);
     sources.value = resp.sources ?? [];
     entries.value = resp.entries ?? [];
+    truncated.value = !!resp.truncated;
     if (scroll && live.value) await scrollToBottom();
   } catch {
     entries.value = [];
@@ -62,7 +66,8 @@ function toggleLive() {
 function fmtTime(t: string) {
   if (!t) return "";
   const d = new Date(t);
-  return isNaN(d.getTime()) ? t : d.toLocaleTimeString();
+  if (isNaN(d.getTime())) return t;
+  return d.toDateString() === new Date().toDateString() ? d.toLocaleTimeString() : d.toLocaleString();
 }
 
 const asText = computed(() => entries.value.map((e) => `${e.time} [${e.source}] ${e.message}`).join("\n"));
@@ -89,7 +94,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   if (poll) clearInterval(poll);
 });
-watch([selected, source], () => load(true));
+watch([selected, source, range], () => load(true));
 watch(q, () => {
   if (searchTimer) clearTimeout(searchTimer);
   searchTimer = window.setTimeout(() => load(true), 300);
@@ -100,12 +105,13 @@ watch(q, () => {
   <div>
     <PageHeader
       title="Logs"
-      subtitle="Live container logs from the agent — pick a container and watch it stream. Always redacted and escaped, never rendered as HTML."
+      subtitle="Container logs from the agent, kept for 30 days. Redacted and escaped."
     />
     <EmptyState v-if="!selected" title="No server selected" />
     <template v-else>
       <div class="controls">
-        <CustomSelect v-model="source" :options="sourceOptions" min-width="220px" />
+        <CustomSelect v-model="source" :options="sourceOptions" min-width="180px" />
+        <CustomSelect v-model="range" :options="rangeOptions" min-width="120px" />
         <input v-model="q" class="ctl search" placeholder="Filter…" spellcheck="false" />
         <button class="ctl live" :class="{ on: live }" @click="toggleLive">
           <span class="live-dot" :class="{ on: live }"></span>
@@ -116,6 +122,7 @@ watch(q, () => {
         <button class="ctl" :disabled="entries.length === 0" @click="exportLogs">Export</button>
       </div>
 
+      <p v-if="truncated" class="trunc">Showing the newest 2000 lines — narrow the range or filter to see older ones.</p>
       <div ref="logEl" class="term">
         <div v-if="entries.length === 0" class="term-empty">
           {{ loading ? "Loading…" : "No logs yet — the agent ships container logs every ~20s." }}
@@ -153,8 +160,15 @@ watch(q, () => {
   cursor: default;
 }
 .search {
-  min-width: 200px;
+  min-width: 160px;
+  flex: 1 1 160px;
   cursor: text;
+}
+.trunc {
+  font-size: 11px;
+  font-family: var(--pulse-font-mono);
+  color: var(--pulse-text-muted);
+  margin: 0 0 8px;
 }
 .live {
   display: inline-flex;
@@ -181,6 +195,7 @@ watch(q, () => {
 }
 .term {
   height: 62vh;
+  height: 62dvh;
   overflow-y: auto;
   border-radius: 14px;
   background: var(--pulse-solid);
@@ -217,5 +232,26 @@ watch(q, () => {
 .msg {
   color: var(--pulse-text);
   flex: 1;
+}
+
+@media (max-width: 640px) {
+  .ctl {
+    padding: 6px 10px;
+    font-size: 12px;
+  }
+  .term {
+    padding: 10px;
+    font-size: 11px;
+  }
+  .line {
+    flex-wrap: wrap;
+    gap: 2px 8px;
+  }
+  .msg {
+    flex-basis: 100%;
+  }
+  .spacer {
+    display: none;
+  }
 }
 </style>

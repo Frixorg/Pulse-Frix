@@ -16,6 +16,7 @@ import (
 	"io/fs"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
@@ -26,7 +27,12 @@ import (
 )
 
 // Postgres implements Store against PostgreSQL.
-type Postgres struct{ db *sql.DB }
+type Postgres struct {
+	db *sql.DB
+
+	pruneMu   sync.Mutex
+	lastPrune time.Time
+}
 
 // NewPostgres opens a connection pool and verifies connectivity.
 func NewPostgres(url string) (*Postgres, error) {
@@ -483,15 +489,43 @@ func (p *Postgres) AppendMetricSample(orgID, serverID string, ts time.Time, samp
 		orgID, serverID, ts, []byte(sample)); err != nil {
 		return err
 	}
-	// Opportunistic retention: keep ~7 days of history per server.
-	_, _ = p.db.Exec(`DELETE FROM metric_history WHERE org_id=$1 AND server_id=$2 AND ts < $3`,
-		orgID, serverID, ts.Add(-7*24*time.Hour))
+	p.pruneHistory()
 	return nil
 }
 
-func (p *Postgres) QueryMetricHistory(orgID, serverID string, since time.Time) ([]MetricSample, error) {
-	rows, err := p.db.Query(`SELECT ts,sample FROM metric_history WHERE org_id=$1 AND server_id=$2 AND ts>=$3 ORDER BY ts`,
-		orgID, serverID, since)
+// pruneHistory drops metric and log history older than HistoryRetention. It
+// runs at most every 10 minutes, for all servers at once, instead of a DELETE
+// on every 15s sample.
+func (p *Postgres) pruneHistory() {
+	p.pruneMu.Lock()
+	if time.Since(p.lastPrune) < 10*time.Minute {
+		p.pruneMu.Unlock()
+		return
+	}
+	p.lastPrune = time.Now()
+	p.pruneMu.Unlock()
+	cutoff := time.Now().Add(-HistoryRetention)
+	_, _ = p.db.Exec(`DELETE FROM metric_history WHERE ts < $1`, cutoff)
+	_, _ = p.db.Exec(`DELETE FROM log_history WHERE ts < $1`, cutoff)
+}
+
+func (p *Postgres) QueryMetricHistory(orgID, serverID string, since time.Time, maxPoints int) ([]MetricSample, error) {
+	query := `SELECT ts,sample FROM metric_history WHERE org_id=$1 AND server_id=$2 AND ts>=$3 ORDER BY ts`
+	args := []any{orgID, serverID, since}
+	if bucket := time.Since(since).Seconds() / float64(max(maxPoints, 1)); maxPoints > 0 && bucket > 1 {
+		// Pick the last sample of each bucket from the index alone, then fetch
+		// only those rows — a 30d range never parses 170k JSON documents.
+		query = `
+			WITH picks AS (
+				SELECT max(ts) AS ts FROM metric_history
+				WHERE org_id=$1 AND server_id=$2 AND ts>=$3
+				GROUP BY floor(extract(epoch FROM ts)::float8 / $4::float8)
+			)
+			SELECT h.ts,h.sample FROM metric_history h JOIN picks ON h.ts=picks.ts
+			WHERE h.org_id=$1 AND h.server_id=$2 ORDER BY h.ts`
+		args = append(args, bucket)
+	}
+	rows, err := p.db.Query(query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -505,6 +539,64 @@ func (p *Postgres) QueryMetricHistory(orgID, serverID string, since time.Time) (
 		}
 		ms.Sample = json.RawMessage(b)
 		out = append(out, ms)
+	}
+	return out, rows.Err()
+}
+
+func (p *Postgres) AppendLogs(orgID, serverID string, lines []LogLine) error {
+	if len(lines) == 0 {
+		return nil
+	}
+	tx, err := p.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	stmt, err := tx.Prepare(`
+		INSERT INTO log_history(org_id,server_id,ts,source,stream,message) VALUES($1,$2,$3,$4,$5,$6)
+		ON CONFLICT DO NOTHING`)
+	if err != nil {
+		return err
+	}
+	defer stmt.Close()
+	for _, l := range lines {
+		if _, err := stmt.Exec(orgID, serverID, l.TS, l.Source, l.Stream, l.Message); err != nil {
+			return err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	p.pruneHistory()
+	return nil
+}
+
+func (p *Postgres) QueryLogs(orgID, serverID string, q LogQuery) ([]LogLine, error) {
+	like := ""
+	if q.Text != "" {
+		like = "%" + strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(q.Text) + "%"
+	}
+	rows, err := p.db.Query(`
+		SELECT ts,source,stream,message FROM log_history
+		WHERE org_id=$1 AND server_id=$2 AND ts>=$3
+		  AND ($4='' OR source=$4) AND ($5='' OR message ILIKE $5)
+		ORDER BY ts DESC LIMIT $6`,
+		orgID, serverID, q.Since, q.Source, like, q.Limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []LogLine
+	for rows.Next() {
+		var l LogLine
+		if err := rows.Scan(&l.TS, &l.Source, &l.Stream, &l.Message); err != nil {
+			return nil, err
+		}
+		out = append(out, l)
+	}
+	// Newest-first from the LIMIT; callers want chronological.
+	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
+		out[i], out[j] = out[j], out[i]
 	}
 	return out, rows.Err()
 }

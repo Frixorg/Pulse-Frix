@@ -213,7 +213,18 @@ plain HTTP endpoints instead:
 | `POST` | `…/ssh/sessions/{sid}/input` | `{"type":"data","data":"<base64>"}` or `{"type":"resize","cols":N,"rows":M}` |
 
 Both need the `ssh.exec` permission, and `stream` claims the session exactly as
-`attach` does — one transport at a time. The stream sets `X-Accel-Buffering: no`
+`attach` does — one transport at a time; a newer one takes over and the older
+gets a `detached` message.
+
+### Dropped connections
+
+A transport dropping does not end the shell. It stays alive for **10 minutes**
+detached, keeping the last 256 KiB of output, and `attach`/`stream` take
+`?offset=<bytes received>` to resume without losing output (the `status`
+message carries `from`, the offset the replay starts at). The dashboard
+reconnects on its own, also after a page reload, and checks
+`GET …/ssh/sessions/{sid}` first: a 404 means the shell is gone. The API also
+sends an SSH keepalive to the host every 30s. The stream sets `X-Accel-Buffering: no`
 and sends a comment heartbeat every 20s so proxies neither buffer nor time it
 out.
 

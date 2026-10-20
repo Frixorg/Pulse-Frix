@@ -32,7 +32,7 @@ watch(selected, load);
   <div>
     <PageHeader
       title="Domains"
-      subtitle="Virtual hosts discovered from your reverse proxy — proxy target, TLS and certificate validity. Click a domain to open it."
+      subtitle="Virtual hosts, targets and TLS."
     />
     <EmptyState
       v-if="!loading && rows.length === 0"

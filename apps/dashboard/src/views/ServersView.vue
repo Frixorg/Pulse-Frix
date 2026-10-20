@@ -67,7 +67,7 @@ async function removeFromDashboard() {
   <div>
     <PageHeader
       title="Servers"
-      subtitle="Every VPS connected to Pulse. Removing one first cleans it off the VPS, then clears it from your dashboard."
+      subtitle="Every VPS connected to Pulse."
     >
       <template #actions>
         <div class="head-actions">

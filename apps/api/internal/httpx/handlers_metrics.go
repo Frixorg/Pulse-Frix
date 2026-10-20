@@ -63,6 +63,12 @@ func validMetric(m string) bool {
 	return false
 }
 
+// maxChartPoints caps every series; longer ranges are downsampled in the store.
+const maxChartPoints = 1500
+
+// handleMetrics serves one or more metrics (query=cpu,memory,...) in a single
+// response, so the Metrics page reads the history once instead of once per
+// panel. Each returned series is named after its metric.
 func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	p := s.principal(r)
 	srv, err := s.store.GetServer(p.OrgID, r.PathValue("id"))
@@ -71,13 +77,16 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	metric := r.URL.Query().Get("query")
-	if metric == "" {
-		metric = "cpu"
+	query := r.URL.Query().Get("query")
+	if query == "" {
+		query = "cpu"
 	}
-	if !validMetric(metric) {
-		Fail(w, r, http.StatusBadRequest, CodeValidation, "unknown metric")
-		return
+	metrics := strings.Split(query, ",")
+	for _, m := range metrics {
+		if !validMetric(m) {
+			Fail(w, r, http.StatusBadRequest, CodeValidation, "unknown metric")
+			return
+		}
 	}
 	rangeTok := r.URL.Query().Get("range")
 	if rangeTok == "" {
@@ -88,23 +97,29 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	start := end.Add(-dur)
 
 	// 1) Prefer the agent's ingested history — works in cloud with no Prometheus.
-	if hist := s.historySeries(p.OrgID, srv.ServerID, metric, start); hist != nil {
-		JSON(w, http.StatusOK, map[string]any{"series": hist, "degraded": false})
-		return
-	}
-	// 2) Prometheus, if configured and this is a core metric.
-	if promQL, ok := buildPromQL(metric, srv.ServerID); ok {
-		if series, err := s.metrics.QueryRange(r.Context(), promQL, start, end, step); err == nil && len(series) > 0 {
-			JSON(w, http.StatusOK, map[string]any{"series": series, "degraded": false})
-			return
+	hist := s.historySeries(p.OrgID, srv.ServerID, metrics, start)
+	out := []metricsproxy.Series{}
+	degraded := false
+	for _, metric := range metrics {
+		if series, ok := hist[metric]; ok {
+			out = append(out, series)
+			continue
+		}
+		// 2) Prometheus, if configured and this is a core metric.
+		if promQL, ok := buildPromQL(metric, srv.ServerID); ok {
+			if series, err := s.metrics.QueryRange(r.Context(), promQL, start, end, step); err == nil && len(series) > 0 {
+				series[0].Name, series[0].Unit = metric, metricUnit(metric)
+				out = append(out, series[0])
+				continue
+			}
+		}
+		// 3) Last resort: the single latest stored sample.
+		if fallback := s.latestSampleSeries(p.OrgID, srv.ServerID, metric); fallback != nil {
+			out = append(out, fallback...)
+			degraded = true
 		}
 	}
-	// 3) Last resort: the single latest stored sample.
-	if fallback := s.latestSampleSeries(p.OrgID, srv.ServerID, metric); fallback != nil {
-		JSON(w, http.StatusOK, map[string]any{"series": fallback, "degraded": true, "note": "no history yet; showing the latest sample"})
-		return
-	}
-	JSON(w, http.StatusOK, map[string]any{"series": []any{}, "degraded": false})
+	JSON(w, http.StatusOK, map[string]any{"series": out, "degraded": degraded})
 }
 
 func buildPromQL(metric, instance string) (string, bool) {
@@ -115,51 +130,48 @@ func buildPromQL(metric, instance string) (string, bool) {
 	return strings.ReplaceAll(tmpl, "%s", instance), true
 }
 
-// historySeries builds a real time series from the agent's ingested samples.
-// Cumulative counters (rateFields) become a per-second rate; the rest are the
+// historySeries builds real time series from the agent's ingested samples,
+// parsing each stored sample once for every requested metric. Cumulative
+// counters (rateFields) become a per-second rate; the rest are the
 // instantaneous values.
-func (s *Server) historySeries(orgID, serverID, metric string, since time.Time) []metricsproxy.Series {
-	rows, err := s.store.QueryMetricHistory(orgID, serverID, since)
+func (s *Server) historySeries(orgID, serverID string, metrics []string, since time.Time) map[string]metricsproxy.Series {
+	rows, err := s.store.QueryMetricHistory(orgID, serverID, since, maxChartPoints)
 	if err != nil || len(rows) == 0 {
 		return nil
 	}
-	pts := make([]metricsproxy.Point, 0, len(rows))
+	smps := make([]sampleShape, 0, len(rows))
+	times := make([]time.Time, 0, len(rows))
+	for _, row := range rows {
+		var smp sampleShape
+		if json.Unmarshal(row.Sample, &smp) != nil {
+			continue
+		}
+		smps = append(smps, smp)
+		times = append(times, row.TS)
+	}
 
-	if rateFn, isRate := rateFields[metric]; isRate {
-		var prevV float64
-		var prevT time.Time
-		havePrev := false
-		for _, row := range rows {
-			var smp sampleShape
-			if json.Unmarshal(row.Sample, &smp) != nil {
-				continue
-			}
-			cur := rateFn(smp)
-			if havePrev {
-				if dt := row.TS.Sub(prevT).Seconds(); dt > 0 && cur >= prevV {
-					pts = append(pts, metricsproxy.Point{T: float64(row.TS.Unix()), V: roundTo2((cur - prevV) / dt)})
+	out := map[string]metricsproxy.Series{}
+	for _, metric := range metrics {
+		pts := make([]metricsproxy.Point, 0, len(smps))
+		if rateFn, isRate := rateFields[metric]; isRate {
+			for i := 1; i < len(smps); i++ {
+				prev, cur := rateFn(smps[i-1]), rateFn(smps[i])
+				if dt := times[i].Sub(times[i-1]).Seconds(); dt > 0 && cur >= prev {
+					pts = append(pts, metricsproxy.Point{T: float64(times[i].Unix()), V: roundTo2((cur - prev) / dt)})
 				}
 			}
-			prevV, prevT, havePrev = cur, row.TS, true
+		} else {
+			for i, smp := range smps {
+				if v, ok := instantValue(metric, smp); ok {
+					pts = append(pts, metricsproxy.Point{T: float64(times[i].Unix()), V: roundTo2(v)})
+				}
+			}
 		}
-	} else {
-		for _, row := range rows {
-			var smp sampleShape
-			if json.Unmarshal(row.Sample, &smp) != nil {
-				continue
-			}
-			v, ok := instantValue(metric, smp)
-			if !ok {
-				return nil
-			}
-			pts = append(pts, metricsproxy.Point{T: float64(row.TS.Unix()), V: roundTo2(v)})
+		if len(pts) > 0 {
+			out[metric] = metricsproxy.Series{Name: metric, Unit: metricUnit(metric), Points: decimate(pts, maxChartPoints)}
 		}
 	}
-	if len(pts) == 0 {
-		return nil
-	}
-	pts = decimate(pts, 1500)
-	return []metricsproxy.Series{{Name: metric, Unit: metricUnit(metric), Points: pts}}
+	return out
 }
 
 func (s *Server) latestSampleSeries(orgID, serverID, metric string) []metricsproxy.Series {

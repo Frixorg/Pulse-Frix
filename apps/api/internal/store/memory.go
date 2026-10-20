@@ -30,6 +30,7 @@ type Memory struct {
 	logs        map[string]json.RawMessage        // orgID/serverID -> latest log batch
 	metrics     map[string]json.RawMessage        // orgID/serverID -> sample
 	metricHist  map[string][]MetricSample         // orgID/serverID -> history
+	logHist     map[string][]LogLine              // orgID/serverID -> log history
 	alerts      map[string]*model.Alert           // id -> alert
 	instances   map[string]*model.AlertInstance   // id -> instance
 	events      []*model.Event
@@ -53,6 +54,7 @@ func NewMemory() *Memory {
 		logs:        map[string]json.RawMessage{},
 		metrics:     map[string]json.RawMessage{},
 		metricHist:  map[string][]MetricSample{},
+		logHist:     map[string][]LogLine{},
 		alerts:      map[string]*model.Alert{},
 		instances:   map[string]*model.AlertInstance{},
 	}
@@ -288,6 +290,7 @@ func (m *Memory) DeleteServer(orgID, id string) error {
 	delete(m.logs, key(orgID, s.ServerID))
 	delete(m.metrics, key(orgID, s.ServerID))
 	delete(m.metricHist, key(orgID, s.ServerID))
+	delete(m.logHist, key(orgID, s.ServerID))
 	return nil
 }
 
@@ -462,8 +465,18 @@ func (m *Memory) AppendMetricSample(orgID, serverID string, ts time.Time, sample
 	k := key(orgID, serverID)
 	cp := make(json.RawMessage, len(sample))
 	copy(cp, sample)
-	h := append(m.metricHist[k], MetricSample{TS: ts, Sample: cp})
-	const maxPoints = 10000 // bound memory (dev store)
+	h := m.metricHist[k]
+	// Replayed (buffered) samples can arrive out of order; keep the slice sorted.
+	i := sort.Search(len(h), func(i int) bool { return !h[i].TS.Before(ts) })
+	if i < len(h) && h[i].TS.Equal(ts) {
+		return nil
+	}
+	h = append(h, MetricSample{})
+	copy(h[i+1:], h[i:])
+	h[i] = MetricSample{TS: ts, Sample: cp}
+	cutoff := sort.Search(len(h), func(i int) bool { return h[i].TS.After(time.Now().Add(-HistoryRetention)) })
+	h = h[cutoff:]
+	const maxPoints = 50000 // bound memory (dev store)
 	if len(h) > maxPoints {
 		h = h[len(h)-maxPoints:]
 	}
@@ -471,15 +484,69 @@ func (m *Memory) AppendMetricSample(orgID, serverID string, ts time.Time, sample
 	return nil
 }
 
-func (m *Memory) QueryMetricHistory(orgID, serverID string, since time.Time) ([]MetricSample, error) {
+func (m *Memory) QueryMetricHistory(orgID, serverID string, since time.Time, maxPoints int) ([]MetricSample, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	h := m.metricHist[key(orgID, serverID)]
-	out := make([]MetricSample, 0, len(h))
+	bucket := time.Since(since).Seconds() / float64(max(maxPoints, 1))
+	out := make([]MetricSample, 0, min(len(h), max(maxPoints, 1)))
 	for _, s := range h {
-		if !s.TS.Before(since) {
-			out = append(out, s)
+		if s.TS.Before(since) {
+			continue
 		}
+		// Same rule as Postgres: keep the last sample of each bucket.
+		if maxPoints > 0 && bucket > 1 && len(out) > 0 &&
+			int64(float64(out[len(out)-1].TS.Unix())/bucket) == int64(float64(s.TS.Unix())/bucket) {
+			out[len(out)-1] = s
+			continue
+		}
+		out = append(out, s)
+	}
+	return out, nil
+}
+
+func (m *Memory) AppendLogs(orgID, serverID string, lines []LogLine) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	k := key(orgID, serverID)
+	h := m.logHist[k]
+	seen := make(map[LogLine]bool, len(h))
+	for _, l := range h {
+		seen[l] = true
+	}
+	for _, l := range lines {
+		if !seen[l] {
+			seen[l] = true
+			h = append(h, l)
+		}
+	}
+	sort.SliceStable(h, func(i, j int) bool { return h[i].TS.Before(h[j].TS) })
+	const maxLines = 20000 // bound memory (dev store)
+	if len(h) > maxLines {
+		h = h[len(h)-maxLines:]
+	}
+	m.logHist[k] = h
+	return nil
+}
+
+func (m *Memory) QueryLogs(orgID, serverID string, q LogQuery) ([]LogLine, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	h := m.logHist[key(orgID, serverID)]
+	text := strings.ToLower(q.Text)
+	var out []LogLine
+	for i := len(h) - 1; i >= 0 && (q.Limit <= 0 || len(out) < q.Limit); i-- {
+		l := h[i]
+		if l.TS.Before(q.Since) {
+			break
+		}
+		if (q.Source != "" && l.Source != q.Source) || (text != "" && !strings.Contains(strings.ToLower(l.Message), text)) {
+			continue
+		}
+		out = append(out, l)
+	}
+	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
+		out[i], out[j] = out[j], out[i]
 	}
 	return out, nil
 }

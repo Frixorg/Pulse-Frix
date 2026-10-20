@@ -6,7 +6,7 @@ import { api } from "@/api/client";
 <template>
   <ResourceListView
     title="Runtimes"
-    subtitle="Language runtimes and app frameworks detected from running processes (Node.js, PHP, Python…). Detection is read-only and never modifies application files."
+    subtitle="Runtimes detected from running processes."
     :loader="api.applications"
     :attr-keys="['process_count', 'signal']"
   />

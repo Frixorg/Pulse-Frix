@@ -10,6 +10,30 @@ body,
   height: 100%;
 }
 
+/* The page background also fills overscroll and the areas around the app on
+   phones, so it must never fall back to white in dark mode. */
+html {
+  background: var(--pulse-bg);
+  color-scheme: dark;
+}
+html.light {
+  color-scheme: light;
+}
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+/* Phones: a tighter type scale (every rem-based size shrinks with it) and
+   denser cards, so pages fit without sideways scrolling. */
+@media (max-width: 640px) {
+  html {
+    font-size: 14px;
+  }
+  .card {
+    padding: 12px;
+  }
+}
+
 body {
   margin: 0;
   background: var(--pulse-bg);

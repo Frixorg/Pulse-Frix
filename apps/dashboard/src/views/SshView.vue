@@ -38,7 +38,7 @@ async function loadCaps() {
 
 // --- connection form --------------------------------------------------------
 
-type Phase = "idle" | "connecting" | "connected" | "ended";
+type Phase = "idle" | "connecting" | "connected" | "reconnecting" | "ended";
 
 // "pulse" means: use the key Pulse installed on this host during setup, so the
 // operator types nothing at all.
@@ -350,6 +350,7 @@ let term: Terminal | null = null;
 let fit: FitAddon | null = null;
 let resizeObserver: ResizeObserver | null = null;
 const encoder = new TextEncoder();
+const FONT = '"JetBrains Mono", ui-monospace, SFMono-Regular, monospace';
 
 function cssVar(name: string, fallback: string) {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
@@ -397,7 +398,12 @@ function applyTheme() {
 }
 
 function refit() {
-  if (!fit || !term) return;
+  // A hidden or still-laying-out container (v-show, a cached view, a page
+  // mid-load) can measure near zero in either direction; fitting to that is
+  // what left the terminal shrunken until a reload. The ResizeObserver refits
+  // once the real size arrives.
+  const el = termEl.value;
+  if (!fit || !term || !el || el.offsetWidth < 80 || el.offsetHeight < 40) return;
   try {
     fit.fit();
   } catch {
@@ -405,10 +411,22 @@ function refit() {
   }
 }
 
-function createTerminal() {
-  if (!termEl.value) return;
+async function createTerminal() {
+  if (term || !termEl.value) return;
+  // xterm measures its cell size once, when it opens. Opening before the web
+  // font arrived measured the fallback font and left the grid the wrong size
+  // until a reload (when the font came from cache).
+  try {
+    await Promise.race([
+      document.fonts.load(`${fontSize.value}px "JetBrains Mono"`),
+      new Promise((r) => setTimeout(r, 1500)),
+    ]);
+  } catch {
+    /* no font loading API; carry on */
+  }
+  if (term || !termEl.value) return;
   term = new Terminal({
-    fontFamily: '"JetBrains Mono", ui-monospace, SFMono-Regular, monospace',
+    fontFamily: FONT,
     fontSize: fontSize.value,
     lineHeight: 1.25,
     cursorBlink: true,
@@ -461,12 +479,100 @@ function writeNotice(text: string) {
   term?.writeln(`\r\n\x1b[38;5;244m${text}\x1b[0m`);
 }
 
+// Output bytes received so far. A resuming transport asks the server for
+// everything after this, so a dropped connection loses nothing.
+let received = 0;
+function writeOutput(bytes: Uint8Array) {
+  received += bytes.length;
+  term?.write(bytes);
+}
+
+// Keys a phone keyboard does not have. Arrows follow the terminal's cursor-key
+// mode, so they also work inside vim, less and htop.
+const KEYS: { label: string; title: string; seq?: string; arrow?: string }[] = [
+  { label: "Esc", title: "Escape", seq: "\x1b" },
+  { label: "Tab", title: "Tab (complete)", seq: "\t" },
+  { label: "^C", title: "Ctrl+C", seq: "\x03" },
+  { label: "↑", title: "Previous command", arrow: "A" },
+  { label: "↓", title: "Next command", arrow: "B" },
+  { label: "←", title: "Left", arrow: "D" },
+  { label: "→", title: "Right", arrow: "C" },
+];
+function sendKey(k: { seq?: string; arrow?: string }) {
+  const seq = k.arrow ? (term?.modes.applicationCursorKeysMode ? "\x1bO" : "\x1b[") + k.arrow : (k.seq ?? "");
+  transport?.sendBytes(encoder.encode(seq));
+}
+
 // --- connect / disconnect ---------------------------------------------------
+
+// The live session's secrets, held in memory only (never in storage) so a
+// shell that expired while the connection was down can be re-opened without
+// asking again. Cleared on Disconnect and on a server switch.
+interface Secrets {
+  auth_method: SSHAuthMethod;
+  password?: string;
+  private_key?: string;
+  passphrase?: string;
+}
+let secrets: Secrets | null = null;
+
+// The live session survives a page reload: the shell stays up on the server
+// for a few minutes, and this is how the reloaded tab finds it again. No
+// secrets are stored — only which session to resume.
+const LIVE_KEY = "pulse-ssh-live";
+interface LiveSession {
+  serverId: string;
+  sessionId: string;
+  host: string;
+  port: number;
+  username: string;
+  fingerprint: string;
+}
+function saveLive() {
+  if (!selected.value) return;
+  const live: LiveSession = {
+    serverId: selected.value.id,
+    sessionId: sessionId.value,
+    host: host.value,
+    port: port.value,
+    username: username.value,
+    fingerprint: fingerprint.value,
+  };
+  try {
+    sessionStorage.setItem(LIVE_KEY, JSON.stringify(live));
+  } catch {
+    /* storage blocked: the session still works, it just won't survive a reload */
+  }
+}
+function clearLive() {
+  try {
+    sessionStorage.removeItem(LIVE_KEY);
+  } catch {
+    /* ignore */
+  }
+}
+function readLive(): LiveSession | null {
+  try {
+    return JSON.parse(sessionStorage.getItem(LIVE_KEY) || "null");
+  } catch {
+    return null;
+  }
+}
 
 async function connect() {
   if (!selected.value) return;
   normaliseTarget();
   if (!canSubmit.value) return;
+  await dial({
+    auth_method: authMethod.value,
+    password: authMode.value === "password" ? password.value : undefined,
+    private_key: authMode.value === "pulse" ? storedKey.value : authMode.value === "key" ? privateKey.value : undefined,
+    passphrase: authMode.value === "key" ? passphrase.value : undefined,
+  });
+}
+
+async function dial(creds: Secrets) {
+  if (!selected.value) return;
   error.value = "";
   errorCode.value = "";
   seenFingerprint.value = "";
@@ -474,7 +580,7 @@ async function connect() {
 
   // The terminal has to exist before we dial so we can send its real size.
   await nextTick();
-  if (!term) createTerminal();
+  await createTerminal();
   refit();
   const cols = term?.cols ?? 80;
   const rows = term?.rows ?? 24;
@@ -484,23 +590,23 @@ async function connect() {
       host: host.value.trim(),
       port: Number(port.value) || 22,
       username: username.value.trim(),
-      auth_method: authMethod.value,
-      password: authMode.value === "password" ? password.value : undefined,
-      private_key: authMode.value === "pulse" ? storedKey.value : authMode.value === "key" ? privateKey.value : undefined,
-      passphrase: authMode.value === "key" ? passphrase.value : undefined,
+      ...creds,
       known_fingerprint: pinnedKey() || undefined,
       cols,
       rows,
     });
 
+    secrets = creds;
     sessionId.value = session.session_id;
     fingerprint.value = session.fingerprint;
     firstConnection.value = session.first_connection && !pinnedKey();
     if (session.fingerprint) pinKey(session.fingerprint);
     saveProfile();
-    // Secrets are cleared by onTransportOpen, once a transport is actually
-    // live — clearing them here would strand a retry with nothing to send.
-    connectTransport(selected.value.id, session.session_id);
+    received = 0;
+    saveLive();
+    // The form fields are cleared by onTransportOpen, once a transport is
+    // actually live — clearing them here would strand a retry with nothing.
+    connectTransport(selected.value.id, session.session_id, false);
   } catch (e) {
     phase.value = "idle";
     if (e instanceof ApiError) {
@@ -525,6 +631,10 @@ async function connect() {
 // leaves the machine, and a CSP set upstream cannot be overridden from here.
 // Rather than send every operator off to edit their proxy, the console falls
 // back to server-sent events plus ordinary POSTs, which that policy allows.
+//
+// Either transport can drop at any moment (a proxy timeout, a phone locking its
+// screen, a network change). The shell lives on server-side for a while, so a
+// drop only means re-attaching from the last byte received.
 
 interface Transport {
   kind: "websocket" | "http";
@@ -532,6 +642,10 @@ interface Transport {
   sendResize(cols: number, rows: number): void;
   close(): void;
 }
+
+// How a transport ended: the shell exited, another tab took the console, or
+// the connection was lost (and is resumed).
+type EndReason = "exit" | "detached" | "lost";
 
 let transport: Transport | null = null;
 const transportKind = ref<"websocket" | "http">("websocket");
@@ -556,10 +670,13 @@ function base64ToBytes(b64: string): Uint8Array {
   return out;
 }
 
-function onTransportOpen(kind: "websocket" | "http") {
+function onTransportOpen(kind: "websocket" | "http", from: number) {
   transportKind.value = kind;
+  if (phase.value === "reconnecting") writeNotice("— reconnected —");
   phase.value = "connected";
-  // The secrets have done their job now that a transport is actually live.
+  reconnectAttempt = 0;
+  received = from;
+  // The form's secrets have done their job now that a transport is live.
   password.value = "";
   privateKey.value = "";
   passphrase.value = "";
@@ -570,20 +687,94 @@ function onTransportOpen(kind: "websocket" | "http") {
   });
 }
 
-function onTransportEnd(notice: string) {
+function onTransportEnd(reason: EndReason) {
   transport = null;
-  if (phase.value === "connected") {
-    writeNotice(notice);
-    phase.value = "ended";
-  }
-}
-
-function connectTransport(serverId: string, sid: string) {
-  if (preferHTTP()) {
-    openHTTPTransport(serverId, sid);
+  if (phase.value !== "connected" && phase.value !== "reconnecting") return;
+  if (reason === "lost") {
+    if (phase.value === "connected") writeNotice("— connection lost, reconnecting… —");
+    phase.value = "reconnecting";
+    scheduleReconnect();
     return;
   }
-  openWebSocket(serverId, sid);
+  writeNotice(reason === "exit" ? "— session ended —" : "— this console was opened in another tab —");
+  endSession();
+}
+
+function endSession() {
+  stopReconnect();
+  phase.value = "ended";
+  sessionId.value = "";
+  secrets = null;
+  clearLive();
+}
+
+function connectTransport(serverId: string, sid: string, resuming: boolean) {
+  if (preferHTTP()) {
+    openHTTPTransport(serverId, sid, resuming);
+    return;
+  }
+  openWebSocket(serverId, sid, resuming);
+}
+
+// --- reconnect ---
+
+let reconnectTimer: number | undefined;
+let reconnectAttempt = 0;
+let reconnectBusy = false;
+
+function stopReconnect() {
+  if (reconnectTimer) clearTimeout(reconnectTimer);
+  reconnectTimer = undefined;
+}
+
+function scheduleReconnect(delay?: number) {
+  stopReconnect();
+  const wait = delay ?? Math.min(10000, 1000 * 2 ** reconnectAttempt);
+  reconnectAttempt++;
+  reconnectTimer = window.setTimeout(resume, wait);
+}
+
+// resume re-attaches to the live shell or — when the server has already let it
+// go — opens a fresh one with the secrets still held in memory.
+async function resume() {
+  stopReconnect();
+  const serverId = selected.value?.id;
+  const sid = sessionId.value;
+  if (phase.value !== "reconnecting" || reconnectBusy || !serverId || !sid) return;
+  reconnectBusy = true;
+  try {
+    await api.sshSession(serverId, sid);
+  } catch (e) {
+    if (e instanceof ApiError && (e.status === 404 || e.status === 410)) {
+      const creds = secrets;
+      if (creds) {
+        writeNotice("— the old shell expired; opening a new one —");
+        await dial(creds);
+        if ((phase.value as Phase) === "idle") {
+          // The re-dial was refused (a changed password, say): show the form.
+          secrets = null;
+          clearLive();
+        }
+      } else {
+        writeNotice("— the session expired; start a new one —");
+        endSession();
+      }
+    } else {
+      scheduleReconnect(); // the API is unreachable: keep trying
+    }
+    return;
+  } finally {
+    reconnectBusy = false;
+  }
+  if (phase.value === "reconnecting") connectTransport(serverId, sid, true);
+}
+
+// Back to the tab or the network: do not wait out the backoff.
+function resumeNow() {
+  if (phase.value === "reconnecting" && document.visibilityState === "visible") {
+    reconnectAttempt = 0;
+    scheduleReconnect(0);
+  }
 }
 
 // --- WebSocket ---
@@ -595,36 +786,42 @@ function stopWatchingCSP() {
   cspListener = null;
 }
 
-function openWebSocket(serverId: string, sid: string) {
+function openWebSocket(serverId: string, sid: string, resuming: boolean) {
   let settled = false;
-  // Any failure before the socket opens drops straight to the HTTP transport,
-  // so a blocked socket never leaves the user staring at "Connecting…".
-  const fallback = () => {
+  let endReason: EndReason = "lost";
+  // A failure before the socket opens drops to the HTTP transport, so a
+  // blocked socket never leaves the user staring at "Connecting…". While
+  // resuming the likelier cause is the network, so that just retries later.
+  const fallback = (csp: boolean) => {
     if (settled) return;
     settled = true;
     stopWatchingCSP();
+    if (resuming && !csp) {
+      if (transport === t) onTransportEnd("lost");
+      return;
+    }
     writeJSON(TRANSPORT_KEY, "http");
-    openHTTPTransport(serverId, sid);
+    openHTTPTransport(serverId, sid, resuming);
   };
 
   stopWatchingCSP();
   cspListener = (e: SecurityPolicyViolationEvent) => {
     const blocked = e.blockedURI || "";
-    if (e.effectiveDirective?.includes("connect-src") || blocked.startsWith("ws")) fallback();
+    if (e.effectiveDirective?.includes("connect-src") || blocked.startsWith("ws")) fallback(true);
   };
   document.addEventListener("securitypolicyviolation", cspListener);
 
   let ws: WebSocket;
   try {
-    ws = new WebSocket(sshSocketURL(serverId, sid));
+    ws = new WebSocket(`${sshSocketURL(serverId, sid)}?offset=${received}`);
   } catch {
     // Some browsers throw here instead of firing a violation event.
-    fallback();
+    fallback(true);
     return;
   }
   ws.binaryType = "arraybuffer";
 
-  transport = {
+  const t: Transport = {
     kind: "websocket",
     sendBytes: (bytes) => {
       if (ws.readyState === WebSocket.OPEN) ws.send(bytes);
@@ -632,41 +829,46 @@ function openWebSocket(serverId: string, sid: string) {
     sendResize: (cols, rows) => {
       if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "resize", cols, rows }));
     },
-    close: () => ws.close(),
+    close: () => {
+      settled = true;
+      ws.onclose = null;
+      ws.close();
+    },
   };
+  transport = t;
 
-  ws.onopen = () => {
-    settled = true;
-    stopWatchingCSP();
-    onTransportOpen("websocket");
-  };
   ws.onmessage = (ev) => {
     if (typeof ev.data === "string") {
       try {
-        const msg = JSON.parse(ev.data) as { type?: string; message?: string };
-        if (msg.type === "exit") writeNotice(msg.message || "session ended");
+        const msg = JSON.parse(ev.data) as { type?: string; from?: number };
+        if (msg.type === "status") {
+          settled = true;
+          stopWatchingCSP();
+          onTransportOpen("websocket", msg.from ?? 0);
+        } else if (msg.type === "exit") endReason = "exit";
+        else if (msg.type === "detached") endReason = "detached";
       } catch {
         /* ignore anything we do not understand */
       }
       return;
     }
-    term?.write(new Uint8Array(ev.data as ArrayBuffer));
+    writeOutput(new Uint8Array(ev.data as ArrayBuffer));
   };
-  ws.onerror = () => fallback();
+  ws.onerror = () => fallback(false);
   ws.onclose = () => {
     stopWatchingCSP();
     if (!settled) {
-      fallback();
+      fallback(false);
       return;
     }
-    onTransportEnd("— disconnected —");
+    if (transport === t) onTransportEnd(endReason);
   };
 }
 
 // --- server-sent events + POST ---
 
-function openHTTPTransport(serverId: string, sid: string) {
-  const es = new EventSource(sshStreamURL(serverId, sid));
+function openHTTPTransport(serverId: string, sid: string, resuming: boolean) {
+  const es = new EventSource(`${sshStreamURL(serverId, sid)}?offset=${received}`);
   let opened = false;
   let finished = false;
 
@@ -691,14 +893,7 @@ function openHTTPTransport(serverId: string, sid: string) {
     post({ type: "data", data: bytesToBase64(bytes) });
   };
 
-  const finish = (notice: string) => {
-    if (finished) return;
-    finished = true;
-    es.close();
-    onTransportEnd(notice);
-  };
-
-  transport = {
+  const t: Transport = {
     kind: "http",
     sendBytes: (bytes) => {
       for (let i = 0; i < bytes.length; i++) pending.push(bytes[i]);
@@ -712,22 +907,36 @@ function openHTTPTransport(serverId: string, sid: string) {
       es.close();
     },
   };
+  transport = t;
 
-  es.addEventListener("status", () => {
+  const finish = (reason: EndReason) => {
+    if (finished) return;
+    finished = true;
+    es.close();
+    if (transport === t) onTransportEnd(reason);
+  };
+
+  es.addEventListener("status", (ev) => {
     if (opened) return;
     opened = true;
-    onTransportOpen("http");
+    let from = 0;
+    try {
+      from = JSON.parse((ev as MessageEvent<string>).data).from ?? 0;
+    } catch {
+      /* an older API sends no offset */
+    }
+    onTransportOpen("http", from);
   });
   es.addEventListener("data", (ev) => {
-    term?.write(base64ToBytes((ev as MessageEvent<string>).data));
+    writeOutput(base64ToBytes((ev as MessageEvent<string>).data));
   });
-  es.addEventListener("exit", () => {
-    finish("— session ended —");
-  });
+  es.addEventListener("exit", () => finish("exit"));
+  es.addEventListener("detached", () => finish("detached"));
+  es.addEventListener("resume", () => finish("lost"));
   es.onerror = () => {
-    // EventSource retries on its own, but a console session can be attached
-    // only once, so a retry would be refused. Close it and report instead.
-    if (!opened) {
+    // EventSource retries on its own, but without the offset; close it and
+    // resume deliberately instead.
+    if (!opened && !resuming) {
       es.close();
       finished = true;
       transport = null;
@@ -737,7 +946,7 @@ function openHTTPTransport(serverId: string, sid: string) {
         "that it does not buffer or time out streaming responses — see docs/SSH_CONSOLE.md.";
       return;
     }
-    finish("— connection lost —");
+    finish("lost");
   };
 }
 
@@ -746,9 +955,8 @@ async function disconnect() {
   const serverId = selected.value?.id;
   transport?.close();
   transport = null;
+  endSession();
   if (sid && serverId) await api.closeSSHSession(serverId, sid).catch(() => undefined);
-  sessionId.value = "";
-  phase.value = "ended";
 }
 
 function newSession() {
@@ -795,13 +1003,41 @@ function onKeydown(e: KeyboardEvent) {
   }
 }
 
+// A reloaded tab picks its shell back up instead of asking for a password.
+async function restoreLive() {
+  if (!readLive()) return;
+  // The console (and so the terminal element) only renders once the
+  // capability check is back.
+  await capsReady;
+  const live = readLive();
+  if (!live || phase.value !== "idle" || live.serverId !== selected.value?.id || blocked.value) return;
+  host.value = live.host;
+  port.value = live.port;
+  username.value = live.username;
+  fingerprint.value = live.fingerprint;
+  sessionId.value = live.sessionId;
+  received = 0;
+  phase.value = "reconnecting";
+  await nextTick();
+  await createTerminal();
+  if (!term) {
+    phase.value = "idle";
+    return;
+  }
+  resume();
+}
+
 // --- lifecycle --------------------------------------------------------------
 
+let capsReady: Promise<void> = Promise.resolve();
 onMounted(() => {
-  loadCaps();
+  capsReady = loadCaps();
   loadProfile();
   loadPrecheck();
+  restoreLive();
   window.addEventListener("keydown", onKeydown);
+  window.addEventListener("online", resumeNow);
+  document.addEventListener("visibilitychange", resumeNow);
 });
 
 // The view is cached, so returning to it does not remount. Re-fit the terminal
@@ -817,23 +1053,30 @@ onActivated(() => {
 
 onBeforeUnmount(() => {
   stopWatchingCSP();
+  stopReconnect();
   window.removeEventListener("keydown", onKeydown);
+  window.removeEventListener("online", resumeNow);
+  document.removeEventListener("visibilitychange", resumeNow);
   transport?.close();
   transport = null;
   if (sessionId.value && selected.value) {
     api.closeSSHSession(selected.value.id, sessionId.value).catch(() => undefined);
   }
+  clearLive();
   destroyTerminal();
 });
 
 // Switching servers ends the session: a shell on the wrong host is a hazard.
-watch(selected, () => {
-  if (phase.value === "connected") disconnect();
+watch(selected, (next, prev) => {
+  if (next?.id === prev?.id) return;
+  if (phase.value === "connected" || phase.value === "reconnecting") disconnect();
+  secrets = null;
   loadProfile();
   loadPrecheck();
   setupResult.value = null;
   setupSteps.value = [];
   setupError.value = "";
+  restoreLive();
 });
 
 const statusLabel = computed(() => {
@@ -842,6 +1085,8 @@ const statusLabel = computed(() => {
       return "Connecting…";
     case "connected":
       return `${username.value}@${host.value}:${port.value}`;
+    case "reconnecting":
+      return "Reconnecting…";
     case "ended":
       return "Disconnected";
     default:
@@ -858,7 +1103,7 @@ const isViewer = computed(() => caps.value?.enabled === true && caps.value?.can_
     <PageHeader
       v-if="!fullscreen"
       title="SSH"
-      subtitle="A real terminal on your server, in the browser. Pulse's agent is not involved and stays read-only — this is a separate, opt-in SSH connection made with credentials you type here."
+      subtitle="A real terminal on your server. Separate from the read-only agent; credentials are never stored."
     />
 
     <EmptyState
@@ -1133,7 +1378,7 @@ const isViewer = computed(() => caps.value?.enabled === true && caps.value?.can_
           <button class="tool" :title="fullscreen ? 'Exit fullscreen (Esc)' : 'Fullscreen'" @click="toggleFullscreen">
             {{ fullscreen ? "Exit" : "Fullscreen" }}
           </button>
-          <button v-if="phase === 'connected'" class="tool danger" @click="disconnect">Disconnect</button>
+          <button v-if="phase === 'connected' || phase === 'reconnecting'" class="tool danger" @click="disconnect">Disconnect</button>
           <button v-else-if="phase === 'ended'" class="tool accent" @click="newSession">New session</button>
         </div>
 
@@ -1143,6 +1388,22 @@ const isViewer = computed(() => caps.value?.enabled === true && caps.value?.can_
             <div class="spinner" aria-hidden="true"></div>
             <span>Opening a shell on {{ host }}…</span>
           </div>
+        </div>
+
+        <!-- Keys a phone keyboard lacks. pointerdown.prevent keeps focus (and
+             the on-screen keyboard) in the terminal. -->
+        <div v-if="phase === 'connected'" class="keybar" role="toolbar" aria-label="Terminal keys">
+          <button
+            v-for="k in KEYS"
+            :key="k.label"
+            class="key"
+            :title="k.title"
+            :aria-label="k.title"
+            @pointerdown.prevent
+            @click="sendKey(k)"
+          >
+            {{ k.label }}
+          </button>
         </div>
 
         <div v-if="firstConnection && phase === 'connected'" class="tofu">
@@ -1739,7 +2000,8 @@ const isViewer = computed(() => caps.value?.enabled === true && caps.value?.can_
   background: var(--pulse-healthy);
   box-shadow: 0 0 8px var(--pulse-healthy);
 }
-.dot.connecting {
+.dot.connecting,
+.dot.reconnecting {
   background: var(--pulse-degraded);
   animation: ssh-blink 1s ease-in-out infinite;
 }
@@ -1808,8 +2070,44 @@ const isViewer = computed(() => caps.value?.enabled === true && caps.value?.can_
   padding: 8px 4px 8px 10px;
   background: var(--pulse-bg);
 }
+/* A fixed basis, not flex-grow: in an auto-height column a growing screen
+   could collapse, and dvh tracks the mobile browser bars. */
 .console:not(.fs) .screen {
-  height: clamp(340px, calc(100vh - 330px), 820px);
+  flex: none;
+  height: clamp(320px, calc(100vh - 300px), 820px);
+  height: clamp(320px, calc(100dvh - 300px), 820px);
+}
+.keybar {
+  display: flex;
+  gap: 4px;
+  padding: 6px;
+  border-top: 1px solid var(--pulse-border);
+  background: var(--pulse-surface-2);
+  overflow-x: auto;
+}
+.key {
+  flex: 1 1 0;
+  min-width: 36px;
+  padding: 9px 0;
+  border-radius: 8px;
+  border: 1px solid var(--pulse-border);
+  background: var(--pulse-solid);
+  color: var(--pulse-text);
+  font-family: var(--pulse-font-mono);
+  font-size: 13px;
+  touch-action: manipulation;
+  user-select: none;
+  cursor: pointer;
+}
+.key:active {
+  background: var(--pulse-accent);
+  color: var(--pulse-accent-ink);
+}
+/* Desktop keyboards have these keys; the bar is for touch screens. */
+@media (hover: hover) and (pointer: fine) {
+  .keybar {
+    display: none;
+  }
 }
 .xterm-host {
   width: 100%;
@@ -1862,7 +2160,8 @@ const isViewer = computed(() => caps.value?.enabled === true && caps.value?.can_
   .spinner {
     animation-duration: 2.4s;
   }
-  .dot.connecting {
+  .dot.connecting,
+.dot.reconnecting {
     animation: none;
   }
 }
@@ -1871,7 +2170,20 @@ const isViewer = computed(() => caps.value?.enabled === true && caps.value?.can_
     grid-template-columns: 1fr;
   }
   .console:not(.fs) .screen {
-    height: clamp(300px, calc(100vh - 380px), 600px);
+    height: clamp(260px, calc(100vh - 260px), 640px);
+    height: clamp(260px, calc(100dvh - 260px), 640px);
+    padding: 6px 2px 6px 6px;
+  }
+  .bar {
+    gap: 6px;
+    padding: 6px 8px;
+  }
+  .tool {
+    padding: 4px 8px;
+    font-size: 11px;
+  }
+  .fp {
+    max-width: 150px;
   }
 }
 </style>

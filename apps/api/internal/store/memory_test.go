@@ -1,6 +1,7 @@
 package store
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -131,5 +132,48 @@ func TestUpdateUserPasswordAndSessionRevocation(t *testing.T) {
 		if _, err := m.GetSession(id); err == nil {
 			t.Errorf("session %s survived the password change", id)
 		}
+	}
+}
+
+func TestMetricHistoryOutOfOrderAndDownsampled(t *testing.T) {
+	m := NewMemory()
+	base := time.Now().Add(-time.Hour).Truncate(time.Second)
+	// Live samples, then a replayed (older) one arriving last.
+	for i := 10; i < 240; i++ {
+		_ = m.AppendMetricSample("o", "s", base.Add(time.Duration(i)*15*time.Second), json.RawMessage(`{}`))
+	}
+	_ = m.AppendMetricSample("o", "s", base, json.RawMessage(`{}`))
+
+	all, _ := m.QueryMetricHistory("o", "s", base, 0)
+	if len(all) != 231 || !all[0].TS.Equal(base) {
+		t.Fatalf("want 231 sorted samples starting at the replayed one, got %d", len(all))
+	}
+	for i := 1; i < len(all); i++ {
+		if !all[i].TS.After(all[i-1].TS) {
+			t.Fatalf("history not sorted at %d", i)
+		}
+	}
+	few, _ := m.QueryMetricHistory("o", "s", base, 20)
+	if len(few) == 0 || len(few) > 21 {
+		t.Fatalf("downsampled to %d points, want <= ~20", len(few))
+	}
+}
+
+func TestLogHistoryDedupAndQuery(t *testing.T) {
+	m := NewMemory()
+	t0 := time.Now().Add(-time.Minute).UTC()
+	batch := []LogLine{
+		{TS: t0, Source: "web", Stream: "stdout", Message: "GET /"},
+		{TS: t0.Add(time.Second), Source: "db", Stream: "stderr", Message: "slow query"},
+	}
+	_ = m.AppendLogs("o", "s", batch)
+	_ = m.AppendLogs("o", "s", batch) // the agent re-sends an overlapping tail
+	got, _ := m.QueryLogs("o", "s", LogQuery{Since: t0.Add(-time.Hour), Limit: 100})
+	if len(got) != 2 {
+		t.Fatalf("duplicates were stored: %d lines", len(got))
+	}
+	got, _ = m.QueryLogs("o", "s", LogQuery{Since: t0.Add(-time.Hour), Text: "SLOW", Limit: 100})
+	if len(got) != 1 || got[0].Source != "db" {
+		t.Fatalf("text filter: %+v", got)
 	}
 }

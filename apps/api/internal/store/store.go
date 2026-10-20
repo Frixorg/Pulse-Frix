@@ -28,6 +28,27 @@ type MetricSample struct {
 	Sample json.RawMessage
 }
 
+// HistoryRetention is how long metric and log history is kept. It is longer
+// than the widest dashboard range (30d) so that range is always complete.
+const HistoryRetention = 35 * 24 * time.Hour
+
+// LogLine is one stored container log line.
+type LogLine struct {
+	TS      time.Time
+	Source  string
+	Stream  string
+	Message string
+}
+
+// LogQuery filters QueryLogs. Text is a case-insensitive substring; Limit caps
+// the result to the NEWEST matching lines.
+type LogQuery struct {
+	Since  time.Time
+	Source string
+	Text   string
+	Limit  int
+}
+
 // Store is the control-plane persistence interface.
 type Store interface {
 	// --- auth ---
@@ -90,9 +111,14 @@ type Store interface {
 	SaveMetrics(orgID, serverID string, sample json.RawMessage) error
 	GetMetrics(orgID, serverID string) (json.RawMessage, error)
 	// AppendMetricSample records a point in the append-only history; QueryMetricHistory
-	// returns points at/after `since`, oldest first. Together they power the charts.
+	// returns points at/after `since`, oldest first, downsampled to at most
+	// maxPoints (the last sample of each time bucket). Together they power the charts.
 	AppendMetricSample(orgID, serverID string, ts time.Time, sample json.RawMessage) error
-	QueryMetricHistory(orgID, serverID string, since time.Time) ([]MetricSample, error)
+	QueryMetricHistory(orgID, serverID string, since time.Time, maxPoints int) ([]MetricSample, error)
+	// AppendLogs stores log lines, ignoring exact duplicates (the agent re-sends
+	// an overlapping tail every cycle). QueryLogs returns matches oldest first.
+	AppendLogs(orgID, serverID string, lines []LogLine) error
+	QueryLogs(orgID, serverID string, q LogQuery) ([]LogLine, error)
 
 	// --- alerts, events, audit ---
 	ListAlerts(orgID string) ([]model.Alert, error)

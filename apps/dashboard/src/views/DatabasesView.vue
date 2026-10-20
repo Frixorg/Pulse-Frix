@@ -6,7 +6,7 @@ import { api } from "@/api/client";
 <template>
   <ResourceListView
     title="Databases"
-    subtitle="Postgres, MySQL/MariaDB, Redis, Mongo and more — found by listening ports and container images. Pulse never modifies database configuration."
+    subtitle="Databases found by ports and images."
     :loader="api.databases"
     :attr-keys="['engine', 'image', 'exposure']"
   />

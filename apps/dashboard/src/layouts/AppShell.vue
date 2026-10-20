@@ -87,6 +87,13 @@ watch(() => route.fullPath, () => (sidebarOpen.value = false));
   }
   .main {
     padding: 16px;
+    padding-bottom: calc(16px + env(safe-area-inset-bottom));
+  }
+}
+@media (max-width: 640px) {
+  .main {
+    padding: 12px;
+    padding-bottom: calc(12px + env(safe-area-inset-bottom));
   }
 }
 </style>

@@ -5,6 +5,7 @@ import { useAuthStore } from "@/stores/auth";
 import { api, ApiError } from "@/api/client";
 import { SELF_HOSTED } from "@/lib/mode";
 import AtmosphereBg from "@/components/AtmosphereBg.vue";
+import BrandMark from "@/components/BrandMark.vue";
 
 const auth = useAuthStore();
 const router = useRouter();
@@ -59,11 +60,11 @@ async function submit() {
     <div class="login-in">
       <!-- Self-hosted builds have no marketing landing to go back to. -->
       <RouterLink v-if="!SELF_HOSTED" to="/" class="brand">
-        <span class="brand-dot"></span>
+        <BrandMark :size="28" motion="beat" />
         <span class="brand-name">PulseFrix</span>
       </RouterLink>
       <div v-else class="brand">
-        <span class="brand-dot"></span>
+        <BrandMark :size="28" motion="beat" />
         <span class="brand-name">PulseFrix</span>
       </div>
 
@@ -148,13 +149,6 @@ async function submit() {
   text-decoration: none;
   color: var(--pulse-text);
   margin-bottom: 20px;
-}
-.brand-dot {
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  background: var(--pulse-accent);
-  box-shadow: 0 0 12px var(--pulse-accent);
 }
 .brand-name {
   font-family: var(--pulse-font-display);

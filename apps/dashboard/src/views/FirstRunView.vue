@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref } from "vue";
+import BrandMark from "@/components/BrandMark.vue";
 
 // First-run experience (docs/UI_IA.md#first-run-experience). This is a guided
 // explainer; actual enrollment/self-host setup is driven by the installer CLI.
@@ -11,8 +12,8 @@ const domain = ref("");
   <div class="h-full flex items-center justify-center bg-bg text-text p-6">
     <div class="w-full max-w-lg">
       <div class="flex items-center gap-2 mb-6 justify-center">
-        <span class="inline-block w-3 h-3 rounded-full bg-healthy"></span>
-        <span class="text-xl font-semibold tracking-tight">Welcome to Pulse</span>
+        <BrandMark :size="28" motion="beat" />
+        <span class="text-xl font-semibold tracking-tight">Welcome to PulseFrix</span>
       </div>
 
       <div v-if="mode === 'choose'" class="grid grid-cols-1 gap-3">

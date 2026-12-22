@@ -2,6 +2,7 @@
 import { ref, computed } from "vue";
 import { RouterLink } from "vue-router";
 import AtmosphereBg from "@/components/AtmosphereBg.vue";
+import BrandMark from "@/components/BrandMark.vue";
 
 const domain = ref("");
 const copied = ref("");
@@ -25,7 +26,7 @@ function copy(text: string, id: string) {
     <div class="wrap">
       <header class="head">
         <RouterLink to="/" class="brand">
-          <span class="brand-dot"></span><span class="brand-name">PulseFrix</span>
+          <BrandMark motion="beat" /><span class="brand-name">PulseFrix</span>
         </RouterLink>
         <RouterLink to="/login" class="back">← Back to sign in</RouterLink>
       </header>
@@ -128,13 +129,6 @@ function copy(text: string, id: string) {
   gap: 9px;
   text-decoration: none;
   color: var(--pulse-text);
-}
-.brand-dot {
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  background: var(--pulse-accent);
-  box-shadow: 0 0 12px var(--pulse-accent);
 }
 .brand-name {
   font-family: var(--pulse-font-display);

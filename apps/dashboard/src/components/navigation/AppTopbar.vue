@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { useServersStore } from "@/stores/servers";
 import ServerSelect from "@/components/navigation/ServerSelect.vue";
+import BrandMark from "@/components/BrandMark.vue";
 
 const servers = useServersStore();
 defineEmits<{ (e: "menu"): void }>();
@@ -14,6 +15,10 @@ defineEmits<{ (e: "menu"): void }>();
           <path d="M3 6h18M3 12h18M3 18h18" />
         </svg>
       </button>
+      <!-- The sidebar, and the logo in it, is off screen at this width. -->
+      <RouterLink :to="{ name: 'dashboard' }" class="home" aria-label="PulseFrix dashboard">
+        <BrandMark :size="26" />
+      </RouterLink>
       <template v-if="servers.list.length">
         <span class="sel-k">Server</span>
         <ServerSelect />
@@ -55,6 +60,12 @@ defineEmits<{ (e: "menu"): void }>();
   color: var(--pulse-text);
   cursor: pointer;
 }
+.home {
+  display: none;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+}
 .sel-k {
   font-size: 11px;
   text-transform: uppercase;
@@ -69,7 +80,8 @@ defineEmits<{ (e: "menu"): void }>();
   .topbar {
     padding: 0 14px;
   }
-  .menu-btn {
+  .menu-btn,
+  .home {
     display: inline-grid;
   }
   .sel-k {

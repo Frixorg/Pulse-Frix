@@ -2,6 +2,7 @@
 import { ref, computed, onMounted } from "vue";
 import { useAuthStore } from "@/stores/auth";
 import ThemeToggle from "@/components/ThemeToggle.vue";
+import BrandMark from "@/components/BrandMark.vue";
 
 const auth = useAuthStore();
 const isAuthed = computed(() => auth.isAuthenticated);
@@ -41,7 +42,7 @@ const features = [
     <header class="nav">
       <div class="nav-in shell">
         <a class="brand" href="#top">
-          <span class="brand-dot"></span> PulseFrix
+          <BrandMark motion="beat" /> PulseFrix
         </a>
         <nav class="nav-links">
           <a href="#features">Features</a>
@@ -180,7 +181,7 @@ const features = [
 
     <footer class="foot">
       <div class="shell foot-in">
-        <span class="brand"><span class="brand-dot"></span> PulseFrix</span>
+        <span class="brand"><BrandMark motion="still" /> PulseFrix</span>
         <span class="foot-note">Observe first · Change nothing by default · GPL-3.0</span>
         <a class="gh" href="https://github.com/Frixorg/Pulse-Frix" target="_blank" rel="noopener noreferrer">
           <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">
@@ -237,7 +238,6 @@ const features = [
 .nav { position: sticky; top: 0; z-index: 20; backdrop-filter: blur(14px); background: var(--glass); border-bottom: 1px solid var(--line); }
 .nav-in { display: flex; align-items: center; gap: 20px; height: 64px; }
 .brand { font-family: "Space Grotesk", sans-serif; font-weight: 700; font-size: 18px; letter-spacing: -0.02em; color: var(--text); text-decoration: none; display: inline-flex; align-items: center; gap: 9px; }
-.brand-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--lime); box-shadow: 0 0 12px var(--lime); }
 .nav-links { margin-left: auto; display: flex; gap: 26px; font-size: 13px; }
 .nav-links a { color: var(--muted); text-decoration: none; transition: color 0.15s; }
 .nav-links a:hover { color: var(--text); }

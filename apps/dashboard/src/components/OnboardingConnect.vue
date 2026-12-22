@@ -3,6 +3,7 @@ import { ref, onMounted, onBeforeUnmount } from "vue";
 import { api } from "@/api/client";
 import { useServersStore } from "@/stores/servers";
 import PageHeader from "@/components/PageHeader.vue";
+import BrandMark from "@/components/BrandMark.vue";
 
 const servers = useServersStore();
 
@@ -119,7 +120,7 @@ onBeforeUnmount(() => {
         <div class="flex items-center gap-3">
           <span class="step">3</span>
           <div class="flex items-center gap-2">
-            <span class="spinner"></span>
+            <BrandMark :size="22" :motion="token ? 'loading' : 'still'" />
             <span class="text-sm">Waiting for your server to connect… this page updates automatically.</span>
           </div>
         </div>
@@ -161,11 +162,4 @@ onBeforeUnmount(() => {
 .code-prompt { color: var(--pulse-accent); }
 .code-text { flex: 1; overflow-x: auto; white-space: pre; }
 .code-copy { font-size: 10px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--pulse-text-muted); }
-.spinner {
-  width: 16px; height: 16px; border-radius: 50%;
-  border: 2px solid var(--pulse-border);
-  border-top-color: var(--pulse-accent);
-  animation: spin 0.8s linear infinite;
-}
-@keyframes spin { to { transform: rotate(360deg); } }
 </style>

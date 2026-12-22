@@ -2,6 +2,7 @@
 import { onMounted, onBeforeUnmount, ref, watch, computed } from "vue";
 import * as echarts from "echarts";
 import type { MetricSeries } from "@/api/types";
+import BrandMark from "@/components/BrandMark.vue";
 
 const props = defineProps<{
   title: string;
@@ -187,7 +188,7 @@ const isEmpty = computed(() => !props.series.some((s) => s.points.length > 0));
 
       <div v-if="loading" class="overlay" role="status" aria-live="polite">
         <div class="shimmer"></div>
-        <div class="spinner" aria-hidden="true"></div>
+        <BrandMark :size="28" motion="loading" />
         <span class="overlay-text">
           {{ loadingLabel ? `Fetching ${loadingLabel} of data…` : "Fetching data…" }}
         </span>
@@ -270,15 +271,6 @@ const isEmpty = computed(() => !props.series.some((s) => s.points.length > 0));
   color: var(--pulse-text-muted);
   letter-spacing: 0.02em;
 }
-.spinner {
-  position: relative;
-  width: 22px;
-  height: 22px;
-  border-radius: 50%;
-  border: 2px solid var(--pulse-border);
-  border-top-color: var(--pulse-accent);
-  animation: mc-spin 0.75s linear infinite;
-}
 /* A sweeping highlight makes "work is happening" obvious at a glance. */
 .shimmer {
   position: absolute;
@@ -293,11 +285,6 @@ const isEmpty = computed(() => !props.series.some((s) => s.points.length > 0));
   );
   background-size: 250% 100%;
   animation: mc-sweep 1.25s ease-in-out infinite;
-}
-@keyframes mc-spin {
-  to {
-    transform: rotate(360deg);
-  }
 }
 @keyframes mc-sweep {
   0% {
@@ -320,9 +307,6 @@ const isEmpty = computed(() => !props.series.some((s) => s.points.length > 0));
   .shimmer,
   .live-dot {
     animation: none;
-  }
-  .spinner {
-    animation-duration: 2.4s;
   }
 }
 </style>

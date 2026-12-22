@@ -315,7 +315,7 @@ echo "PULSE-STEP:done:ok:setup finished"
 // InstallKey generates a fresh key, authorises it on the host, and proves it
 // works by logging in again with it. The private key is returned to the caller
 // (and on to the browser) exactly once; nothing is stored here.
-func InstallKey(ctx context.Context, c Credentials, label string) (*SetupResult, error) {
+func InstallKey(ctx context.Context, c Credentials, key Key, label string) (*SetupResult, error) {
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		return nil, fmt.Errorf("could not generate a key: %w", err)
@@ -324,7 +324,7 @@ func InstallKey(ctx context.Context, c Credentials, label string) (*SetupResult,
 	if err != nil {
 		return nil, fmt.Errorf("could not encode the key: %w", err)
 	}
-	comment := "pulse-console" + sanitiseLabel(label)
+	comment := string(key) + sanitiseLabel(label)
 	authorizedKey := strings.TrimSpace(string(gossh.MarshalAuthorizedKey(sshPub))) + " " + comment
 	// x/crypto requires a POINTER for ed25519 keys here.
 	block, err := gossh.MarshalPrivateKey(&priv, comment)

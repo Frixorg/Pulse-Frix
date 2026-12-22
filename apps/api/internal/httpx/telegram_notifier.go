@@ -36,20 +36,25 @@ type telegramService struct {
 	bot      *telegram.Bot
 	botErr   error
 	botErrAt time.Time
-	pending  map[string]*pendingLink // orgID -> link in progress
-	added    map[int64][]addedChat   // Telegram user -> chats they added the bot to
-	replied  map[int64]time.Time     // chatID -> last hint, so it cannot be made to spam
-	retryAt  map[int64]time.Time     // chatID -> do not send before
+	pending  map[string]*pendingLink    // orgID -> link in progress
+	invites  map[string]*operatorInvite // code -> see telegram_routines.go
+	added    map[int64][]addedChat      // Telegram user -> chats they added the bot to
+	replied  map[int64]time.Time        // chatID -> last hint, so it cannot be made to spam
+	retryAt  map[int64]time.Time        // chatID -> do not send before
+
+	editEvery time.Duration // how often a run's progress is redrawn
 }
 
 func newTelegramService(s *Server, client *telegram.Client) *telegramService {
 	return &telegramService{
-		s:       s,
-		client:  client,
-		pending: map[string]*pendingLink{},
-		added:   map[int64][]addedChat{},
-		replied: map[int64]time.Time{},
-		retryAt: map[int64]time.Time{},
+		s:         s,
+		client:    client,
+		pending:   map[string]*pendingLink{},
+		invites:   map[string]*operatorInvite{},
+		added:     map[int64][]addedChat{},
+		replied:   map[int64]time.Time{},
+		retryAt:   map[int64]time.Time{},
+		editEvery: 2 * time.Second,
 	}
 }
 
@@ -59,6 +64,7 @@ func (t *telegramService) run(ctx context.Context) {
 		return
 	}
 	go t.updateLoop(ctx)
+	go t.publishCommands(ctx)
 	tick := time.NewTicker(telegramTick)
 	defer tick.Stop()
 	for {

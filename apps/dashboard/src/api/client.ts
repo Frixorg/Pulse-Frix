@@ -31,6 +31,13 @@ import type {
   SSHOpenRequest,
   SSHSession,
   SSHSetupResult,
+  SSHSetupStep,
+  Routine,
+  RoutineFolder,
+  RoutineInput,
+  RoutineRun,
+  RoutinesState,
+  TelegramOperator,
 } from "./types";
 
 export class ApiError extends Error {
@@ -187,6 +194,26 @@ export const api = {
     request<TelegramState>("/integrations/telegram/send", { method: "POST", body: JSON.stringify({ kind }) }),
   disconnectTelegram: () => request<TelegramState>("/integrations/telegram", { method: "DELETE" }),
   events: (limit = 50) => request<Page<EventItem>>(`/events?limit=${limit}`),
+
+  // routines
+  routines: (id: string) => request<RoutinesState>(`/servers/${id}/routines`),
+  createRoutine: (id: string, body: RoutineInput) =>
+    request<Routine>(`/servers/${id}/routines`, { method: "POST", body: JSON.stringify(body) }),
+  updateRoutine: (rid: string, body: RoutineInput) =>
+    request<Routine>(`/routines/${rid}`, { method: "PUT", body: JSON.stringify(body) }),
+  deleteRoutine: (rid: string) => request<{ status: string }>(`/routines/${rid}`, { method: "DELETE" }),
+  runRoutine: (rid: string) => request<RoutineRun>(`/routines/${rid}/run`, { method: "POST" }),
+  /** Only the output after `offset` of `step`; earlier steps come without any. */
+  routineRun: (run: string, step = 0, offset = 0) =>
+    request<RoutineRun>(`/routine-runs/${encodeURIComponent(run)}?step=${step}&offset=${offset}`),
+  stopRun: (run: string) => request<{ status: string }>(`/routine-runs/${run}/stop`, { method: "POST" }),
+  routineFolders: (id: string) => request<{ data: RoutineFolder[] }>(`/servers/${id}/routine-folders`),
+  connectRoutines: (id: string, body: Omit<SSHOpenRequest, "cols" | "rows">) =>
+    request<{ steps: SSHSetupStep[] }>(`/servers/${id}/routine-access`, { method: "POST", body: JSON.stringify(body) }),
+  disconnectRoutines: (id: string) => request<{ key_removed: boolean }>(`/servers/${id}/routine-access`, { method: "DELETE" }),
+  telegramOperator: () => request<TelegramOperator>("/account/telegram"),
+  inviteTelegramOperator: () => request<TelegramOperator>("/account/telegram", { method: "POST" }),
+  unlinkTelegramOperator: () => request<TelegramOperator>("/account/telegram", { method: "DELETE" }),
 
   // ssh console
   sshCapabilities: () => request<SSHCapabilities>("/ssh/capabilities"),

@@ -66,13 +66,18 @@ func (s *Server) handleRenameServer(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleDeleteServer(w http.ResponseWriter, r *http.Request) {
 	p := s.principal(r)
+	creds, credErr := s.routines.credentials(p.OrgID, r.PathValue("id"))
 	if err := s.store.DeleteServer(p.OrgID, r.PathValue("id")); err != nil {
 		Fail(w, r, http.StatusNotFound, CodeNotFound, "server not found")
 		return
 	}
 	s.audit.Record(p.OrgID, p.Email, "server.delete", "success", clientIP(r),
 		map[string]any{"server": r.PathValue("id")})
-	// Deleting a server removes it from Pulse only; the VPS is untouched.
+	// Deleting a server removes it from Pulse only; the VPS is untouched, except
+	// that a key Pulse installed for routines does not stay behind.
+	if credErr == nil {
+		go func() { _ = s.routines.removeKey(creds) }()
+	}
 	JSON(w, http.StatusOK, map[string]string{"status": "removed_from_pulse"})
 }
 

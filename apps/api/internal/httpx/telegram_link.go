@@ -273,6 +273,9 @@ func (t *telegramService) nextStep(chatType string) string {
 func (t *telegramService) onMessage(ctx context.Context, m *telegram.Message) {
 	text := strings.ToUpper(strings.TrimSpace(m.Text))
 
+	if m.Chat.Type == "private" && m.From != nil && t.onOperatorMessage(ctx, m, text) {
+		return
+	}
 	if m.Chat.Type == "private" && m.From != nil {
 		if p := t.bind(text, *m.From); p != nil {
 			t.askWhere(ctx, m.Chat.ID, p)
@@ -341,6 +344,10 @@ func (t *telegramService) askWhere(ctx context.Context, chatID int64, p *pending
 }
 
 func (t *telegramService) onButton(ctx context.Context, c *telegram.Callback) {
+	if strings.HasPrefix(c.Data, "rt:") {
+		t.onRoutineButton(ctx, c)
+		return
+	}
 	id, err := strconv.ParseInt(strings.TrimPrefix(c.Data, "use:"), 10, 64)
 	if err != nil {
 		_ = t.client.AnswerCallback(ctx, c.ID, "")

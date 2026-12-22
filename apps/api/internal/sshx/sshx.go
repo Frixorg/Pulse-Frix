@@ -9,9 +9,10 @@
 //     a command from the control plane (see docs/SAFETY_MODEL.md). The console
 //     is an ordinary SSH client that happens to run inside the API.
 //   - It requires the ssh.exec permission (owner/admin only — never viewer).
-//   - Credentials are supplied per session, held only for the duration of the
-//     dial, and never written to the store, the logs or an audit record. Pulse
-//     therefore has no standing access to any host.
+//   - Console credentials are supplied per session, held only for the duration
+//     of the dial, and never written to the store, the logs or an audit record.
+//   - Routines (Connect) are the exception, and opt-in per server: they use a
+//     key of their own that the API keeps encrypted. See docs/ROUTINES.md.
 //   - A deployment can remove it with PULSE_SSH_CONSOLE=false, or leave the SSH
 //     client out of the binary entirely with `-tags nosshconsole`.
 package sshx
@@ -104,6 +105,23 @@ type Terminal interface {
 	// Close ends the shell and the underlying connection.
 	Close() error
 }
+
+// Shell runs short scripts on a host, one after another, on one connection.
+type Shell interface {
+	// Exec feeds script to /bin/sh and returns what it printed. A script that
+	// exits non-zero is not an error; one that could not run is.
+	Exec(ctx context.Context, script string) (out []byte, exit int, err error)
+	Close() error
+}
+
+// Key names the comment of a key Pulse installs. Setup replaces an earlier key
+// with the same name on the same host, and touches no other.
+type Key string
+
+const (
+	ConsoleKey Key = "pulse-console"
+	RoutineKey Key = "pulse-routines"
+)
 
 // Session is one open console. It is owned by exactly one user in one org.
 //
@@ -354,11 +372,11 @@ func (m *Manager) Open(ctx context.Context, orgID, userID, serverID string, c Cr
 // changes exactly one thing on the host — an entry in the user's
 // authorized_keys — and only reports (never edits) sshd's own configuration:
 // rewriting sshd_config remotely is how people lock themselves out.
-func (m *Manager) Setup(ctx context.Context, c Credentials, label string) (*SetupResult, error) {
+func (m *Manager) Setup(ctx context.Context, c Credentials, key Key, label string) (*SetupResult, error) {
 	if err := m.Unavailable(); err != nil {
 		return nil, err
 	}
-	return InstallKey(ctx, c, label)
+	return InstallKey(ctx, c, key, label)
 }
 
 // Get returns a session owned by this user.

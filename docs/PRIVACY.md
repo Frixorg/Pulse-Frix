@@ -57,6 +57,14 @@ The profile photo and name come from the account you sign in with (Google or
 Telegram). Pulse stores the photo's address and serves the image itself, so other
 sites are not contacted by your browser.
 
+## Routines
+
+If you connect a server for [routines](./ROUTINES.md), the control plane stores an
+SSH key for it, encrypted, plus your saved commands and the output of recent runs.
+Runs started from Telegram send step names, the last log lines and the result to
+your private chat with the bot, so they pass through Telegram. If you link your
+Telegram account, its numeric id and first name are stored until you unlink it.
+
 ## Data control
 
 - **Self-hosted:** you own all data; retention is configurable; `pulse uninstall`

@@ -24,6 +24,9 @@ type fakeTelegram struct {
 	mu      sync.Mutex
 	sent    []string
 	updates []map[string]any
+	edits   []string
+	answers []string
+	rows    string         // the buttons under the newest message or edit
 	fail    map[string]any // sendMessage answers with this when set
 }
 
@@ -47,13 +50,29 @@ func (f *fakeTelegram) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			_ = json.NewEncoder(w).Encode(f.fail)
 			return
 		}
-		var m struct {
-			Text string `json:"text"`
-		}
-		_ = json.NewDecoder(r.Body).Decode(&m)
-		f.sent = append(f.sent, m.Text)
-		reply(map[string]any{})
+		f.sent = append(f.sent, f.read(r))
+		reply(map[string]any{"message_id": 7})
+	case strings.HasSuffix(r.URL.Path, "/editMessageText"):
+		f.edits = append(f.edits, f.read(r))
+		reply(true)
+	case strings.HasSuffix(r.URL.Path, "/answerCallbackQuery"):
+		f.answers = append(f.answers, f.read(r))
+		reply(true)
+	default:
+		reply(true)
 	}
+}
+
+func (f *fakeTelegram) read(r *http.Request) string {
+	var m struct {
+		Text string          `json:"text"`
+		Rows json.RawMessage `json:"reply_markup"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&m)
+	if !strings.HasSuffix(r.URL.Path, "/answerCallbackQuery") {
+		f.rows = string(m.Rows)
+	}
+	return m.Text
 }
 
 func (f *fakeTelegram) take() []string {

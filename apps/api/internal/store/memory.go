@@ -35,6 +35,10 @@ type Memory struct {
 	instances   map[string]*model.AlertInstance   // id -> instance
 	identities  map[string][]model.Identity       // userID -> linked providers
 	telegram    map[string]json.RawMessage        // orgID -> link
+	routines    map[string]json.RawMessage        // see memory_routines.go
+	runs        map[string]json.RawMessage
+	access      map[string]json.RawMessage
+	operators   map[string]json.RawMessage
 	events      []*model.Event
 	audit       []*model.AuditEntry
 }
@@ -61,6 +65,10 @@ func NewMemory() *Memory {
 		instances:   map[string]*model.AlertInstance{},
 		identities:  map[string][]model.Identity{},
 		telegram:    map[string]json.RawMessage{},
+		routines:    map[string]json.RawMessage{},
+		runs:        map[string]json.RawMessage{},
+		access:      map[string]json.RawMessage{},
+		operators:   map[string]json.RawMessage{},
 	}
 }
 
@@ -310,6 +318,7 @@ func (m *Memory) DeleteServer(orgID, id string) error {
 	delete(m.metrics, key(orgID, s.ServerID))
 	delete(m.metricHist, key(orgID, s.ServerID))
 	delete(m.logHist, key(orgID, s.ServerID))
+	m.dropServerRoutines(id)
 	return nil
 }
 

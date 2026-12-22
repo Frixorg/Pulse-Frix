@@ -46,7 +46,7 @@ Everything PulseFrix does is **read-only inspection**. It never starts, stops, e
 
 **It never:** modify a container, write to the Docker socket, edit Nginx/app config, open a firewall port, change SSH, or touch your databases. The install is **non-destructive by default** — see the [Safety Model](./docs/SAFETY_MODEL.md).
 
-The one exception is the opt-in **[SSH console](./docs/SSH_CONSOLE.md)**, where *you* type commands in a real terminal. Even then the agent is not involved: it stays read-only and still never accepts a command from the control plane.
+The exceptions are the opt-in **[SSH console](./docs/SSH_CONSOLE.md)**, where *you* type commands in a real terminal, and **[routines](./docs/ROUTINES.md)**, commands you saved and start yourself. Even then the agent is not involved: it stays read-only and still never accepts a command from the control plane.
 
 ---
 
@@ -65,6 +65,7 @@ The one exception is the opt-in **[SSH console](./docs/SSH_CONSOLE.md)**, where 
 | **Logs** | Pick a container and **watch its logs live**; search, copy, and export — always escaped, never raw HTML |
 | **Alerts** | Define rules (metric threshold or container-down) with a for-duration + severity; live **pop-up** when one fires; alerts and scheduled status reports in a **Telegram** channel, group or chat. See [Telegram](./docs/TELEGRAM.md) |
 | **SSH** | A real terminal on the server, in the browser — like PuTTY, with your own credentials. One click sets up key access for you. The agent is not involved and stays read-only. See [SSH Console](./docs/SSH_CONSOLE.md) |
+| **Routines** | Saved commands you run on a server with one click, such as "Redeploy my site", with live step logs. Also from the Telegram bot. See [Routines](./docs/ROUTINES.md) |
 | **Security** | A full read-only audit: exposure, TLS, base images, resource limits, **SSH hardening, privileged flag, blank/default credentials, shared SSH keys, shared memory, cipher suites, security headers, information leakage, rate limiting** — each with the exact resource, why it matters, and a fix. Re-run all or one check, filter by any mix of severities, and export the result as Markdown, CSV or JSON. |
 
 ---

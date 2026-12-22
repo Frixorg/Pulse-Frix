@@ -13,7 +13,7 @@ const auth = useAuthStore();
 const router = useRouter();
 
 // Navigation mirrors docs/UI_IA.md. Settings + account live in the footer.
-const nav: { name: string; label: string }[] = [
+const nav: { name: string; label: string; needs?: string }[] = [
   { name: "dashboard", label: "Dashboard" },
   { name: "stack", label: "Stack" },
   { name: "domains", label: "Domains" },
@@ -22,6 +22,7 @@ const nav: { name: string; label: string }[] = [
   { name: "databases", label: "Databases" },
   { name: "service-audit", label: "Service Audit" },
   { name: "logs", label: "Logs" },
+  { name: "routines", label: "Routines", needs: "ssh.exec" },
   { name: "ssh", label: "SSH" },
   { name: "alerts", label: "Alerts" },
   { name: "metrics", label: "Metrics" },
@@ -30,7 +31,7 @@ const nav: { name: string; label: string }[] = [
 
 // Until the first server connects, keep the nav focused on getting set up.
 const visible = computed(() =>
-  servers.list.length > 0 ? nav : nav.filter((i) => i.name === "dashboard"),
+  servers.list.length > 0 ? nav.filter((i) => !i.needs || auth.can(i.needs)) : nav.filter((i) => i.name === "dashboard"),
 );
 
 const email = computed(() => auth.session?.email ?? "");

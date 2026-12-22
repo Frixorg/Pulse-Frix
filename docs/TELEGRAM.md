@@ -1,4 +1,4 @@
-# Telegram alerts
+# Telegram
 
 Pulse can post alerts, recoveries and scheduled status reports to a Telegram
 channel, group or direct chat.
@@ -34,7 +34,12 @@ If the bot is added to a chat that is not connected, it posts what to do next. S
 connected chat for a report at any time.
 
 The code proves that whoever connects the chat has access to your Pulse. The bot reads the messages
-Telegram delivers to it, answers only the ones above, and stores none of them.
+Telegram delivers to it, answers only the ones described here, and stores none of them.
+
+## Run routines from the bot
+
+Owners and admins can link their own Telegram account and run saved commands, such
+as a redeploy, from a private chat with the bot. See [ROUTINES.md](./ROUTINES.md).
 
 ## What is sent
 

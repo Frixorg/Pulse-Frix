@@ -21,6 +21,12 @@ func Dial(_ context.Context, _ Credentials, _, _ int) (Terminal, string, error) 
 }
 
 // InstallKey is the no-op implementation used by the nosshconsole build.
-func InstallKey(_ context.Context, _ Credentials, _ string) (*SetupResult, error) {
+func InstallKey(_ context.Context, _ Credentials, _ Key, _ string) (*SetupResult, error) {
 	return nil, ErrUnsupported
 }
+
+// Connect is the no-op implementation used by the nosshconsole build.
+func Connect(_ context.Context, _ Credentials) (Shell, error) { return nil, ErrUnsupported }
+
+// Uninstall is the no-op implementation used by the nosshconsole build.
+func Uninstall(_ context.Context, _ Shell, _ string) error { return ErrUnsupported }

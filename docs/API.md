@@ -255,6 +255,24 @@ credentials supplied per request. Requires the `ssh.exec` permission
 `ssh.connect`, `ssh.disconnect` and `ssh.setup` are audited. See
 [SSH_CONSOLE.md](./SSH_CONSOLE.md).
 
+### Routines
+
+All need `ssh.exec`. See [ROUTINES.md](./ROUTINES.md).
+
+- `GET /servers/{id}/routines` — routines, recent runs without output, and the
+  login in use (never the key).
+- `POST /servers/{id}/routines`, `PUT /routines/{rid}`, `DELETE /routines/{rid}` —
+  `{ name, dir, steps: [{ name, run }], telegram, timeout_minutes }`.
+- `POST /servers/{id}/routine-access` — same body as `ssh/setup`; installs and
+  stores Pulse's key. `DELETE` forgets it and returns `{ key_removed }`.
+- `GET /servers/{id}/routine-folders` — git checkouts found on the server.
+- `POST /routines/{rid}/run` — starts a run. `409 ROUTINE_BUSY` if it is already
+  running, `409 ROUTINE_NO_ACCESS` if the server is not connected.
+- `GET /routine-runs/{run}?step=N&offset=B` — a run; output only from byte `B` of
+  step `N` on. `POST /routine-runs/{run}/stop` ends it.
+- `GET|POST|DELETE /account/telegram` — the caller's own linked Telegram account;
+  `POST` returns a one-time link.
+
 ### Audit — `/api/v1/audit`
 
 `GET /audit` (owner/admin) — sensitive operations with actor, action, result, IP.

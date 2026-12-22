@@ -4,7 +4,7 @@ The **SSH** tab gives you a real terminal on your server inside the dashboard â€
 like PuTTY, without leaving Pulse.
 
 It works out of the box â€” no build flags, no environment variables. It is the
-one part of Pulse that can change a server, so it is built as a separate path
+one part of Pulse, with [routines](./ROUTINES.md), that can change a server, so it is built as a separate path
 that does not weaken the read-only guarantees documented in
 [SAFETY_MODEL.md](./SAFETY_MODEL.md): it is gated on the `ssh.exec` permission,
 it cannot do anything without SSH credentials you type in, and the agent is

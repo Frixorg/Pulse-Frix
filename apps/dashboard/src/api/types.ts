@@ -486,6 +486,70 @@ export interface SSHOpenRequest {
   rows: number;
 }
 
+export type RunStatus = "pending" | "running" | "success" | "failed" | "stopped" | "lost" | "skipped";
+
+export interface RoutineStep {
+  name: string;
+  run: string;
+}
+export interface RoutineInput {
+  name: string;
+  /** Relative to the login user's home folder, or absolute. */
+  dir: string;
+  steps: RoutineStep[];
+  telegram: boolean;
+  timeout_minutes: number;
+}
+export interface Routine extends RoutineInput {
+  id: string;
+  created_at: string;
+}
+export interface RunStep extends RoutineStep {
+  status: RunStatus;
+  exit_code?: number;
+  started_at?: string;
+  finished_at?: string;
+  dropped: number;
+  /** Missing in lists, and for steps the caller already has. */
+  output?: string;
+  /** Byte range of `output` within everything the step printed. */
+  from: number;
+  to: number;
+}
+export interface RoutineRun {
+  id: string;
+  routine_id: string;
+  name: string;
+  dir: string;
+  status: RunStatus;
+  error?: string;
+  steps: RunStep[];
+  source: "dashboard" | "telegram";
+  actor: string;
+  started_at: string;
+  finished_at?: string;
+}
+export interface RoutinesState {
+  available: boolean;
+  reason?: string;
+  access: { host: string; port: number; username: string; fingerprint: string; created_by: string; created_at: string } | null;
+  routines: Routine[];
+  runs: RoutineRun[];
+}
+export interface RoutineFolder {
+  path: string;
+  deploy: boolean;
+  compose: boolean;
+}
+export interface TelegramOperator {
+  configured: boolean;
+  bot_username?: string;
+  name?: string;
+  linked_at?: string;
+  invite_url?: string;
+  expires_at?: string;
+}
+
 export interface SSHSession {
   session_id: string;
   host: string;

@@ -53,6 +53,7 @@ const routes: RouteRecordRaw[] = [
       { path: "databases", name: "databases", component: () => import("@/views/DatabasesView.vue") },
       { path: "service-audit", name: "service-audit", component: () => import("@/views/ServiceAuditView.vue") },
       { path: "logs", name: "logs", component: () => import("@/views/LogsView.vue") },
+      { path: "routines", name: "routines", component: () => import("@/views/RoutinesView.vue") },
       { path: "ssh", name: "ssh", component: () => import("@/views/SshView.vue") },
       { path: "alerts", name: "alerts", component: () => import("@/views/AlertsView.vue") },
       { path: "metrics", name: "metrics", component: () => import("@/views/MetricsView.vue") },

@@ -88,6 +88,7 @@ func (c Chat) DisplayName() string {
 
 // Message is the subset of a message Pulse reads.
 type Message struct {
+	ID   int64  `json:"message_id"`
 	Chat Chat   `json:"chat"`
 	From *User  `json:"from"` // absent for channel posts
 	Date int64  `json:"date"`
@@ -116,9 +117,10 @@ type MemberUpdate struct {
 
 // Callback is a press of an inline button.
 type Callback struct {
-	ID   string `json:"id"`
-	From User   `json:"from"`
-	Data string `json:"data"`
+	ID      string   `json:"id"`
+	From    User     `json:"from"`
+	Data    string   `json:"data"`
+	Message *Message `json:"message"` // the message the button is on
 }
 
 // Button is one inline button: a link, or data sent back to the bot.
@@ -168,20 +170,58 @@ func (c *Client) GetUpdates(ctx context.Context, offset int64, wait time.Duratio
 // SendMessage posts an HTML-formatted message to a chat, with one inline button
 // per row.
 func (c *Client) SendMessage(ctx context.Context, chatID int64, html string, buttons ...Button) error {
+	rows := make([][]Button, len(buttons))
+	for i, b := range buttons {
+		rows[i] = []Button{b}
+	}
+	_, err := c.Send(ctx, chatID, html, rows)
+	return err
+}
+
+// Send is SendMessage with full control over the button rows. It returns the
+// message id, for editing it later.
+func (c *Client) Send(ctx context.Context, chatID int64, html string, rows [][]Button) (int64, error) {
+	var m Message
+	err := c.call(ctx, "sendMessage", messageParams(chatID, html, rows), &m, 10*time.Second)
+	return m.ID, err
+}
+
+// Edit replaces a message the bot sent earlier, buttons included.
+func (c *Client) Edit(ctx context.Context, chatID, messageID int64, html string, rows [][]Button) error {
+	params := messageParams(chatID, html, rows)
+	params["message_id"] = messageID
+	err := c.call(ctx, "editMessageText", params, nil, 10*time.Second)
+	var te *Error
+	if errors.As(err, &te) && strings.Contains(te.Description, "message is not modified") {
+		return nil
+	}
+	return err
+}
+
+func messageParams(chatID int64, html string, rows [][]Button) map[string]any {
 	params := map[string]any{
 		"chat_id":              chatID,
 		"text":                 html,
 		"parse_mode":           "HTML",
 		"link_preview_options": map[string]any{"is_disabled": true},
 	}
-	if len(buttons) > 0 {
-		rows := make([][]Button, len(buttons))
-		for i, b := range buttons {
-			rows[i] = []Button{b}
-		}
+	if len(rows) > 0 {
 		params["reply_markup"] = map[string]any{"inline_keyboard": rows}
 	}
-	return c.call(ctx, "sendMessage", params, nil, 10*time.Second)
+	return params
+}
+
+// Command is one entry of the bot's menu.
+type Command struct {
+	Command     string `json:"command"`
+	Description string `json:"description"`
+}
+
+// SetPrivateCommands fills the menu people see in a private chat with the bot.
+func (c *Client) SetPrivateCommands(ctx context.Context, commands []Command) error {
+	return c.call(ctx, "setMyCommands", map[string]any{
+		"commands": commands, "scope": map[string]string{"type": "all_private_chats"},
+	}, nil, 10*time.Second)
 }
 
 // AnswerCallback stops the spinner on a pressed button, with an optional note.

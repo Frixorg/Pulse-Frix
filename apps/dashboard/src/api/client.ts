@@ -30,6 +30,7 @@ import type {
   SSHCapabilities,
   SSHOpenRequest,
   SSHSession,
+  SSHLogin,
   SSHSetupResult,
   SSHSetupStep,
   Routine,
@@ -37,6 +38,7 @@ import type {
   RoutineInput,
   RoutineRun,
   RoutinesState,
+  Updates,
   TelegramOperator,
 } from "./types";
 
@@ -132,6 +134,9 @@ export const api = {
   profile: () => request<Profile>("/account/profile"),
   updateProfile: (name: string) =>
     request<SessionInfo>("/account/profile", { method: "PATCH", body: JSON.stringify({ name }) }),
+  /** Returns the provider page to go to; it comes back to Settings. */
+  linkIdentity: (provider: string) =>
+    request<{ url: string }>(`/account/identities/${encodeURIComponent(provider)}`, { method: "POST" }),
   accountSessions: () => request<Page<AccountSession>>("/account/sessions"),
   /** Pass "others" to sign out every session except this one. */
   revokeSession: (id: string) =>
@@ -199,6 +204,11 @@ export const api = {
   disconnectTelegram: () => request<TelegramState>("/integrations/telegram", { method: "DELETE" }),
   events: (limit = 50) => request<Page<EventItem>>(`/events?limit=${limit}`),
 
+  // updates of Pulse itself
+  updates: () => request<Updates>("/updates"),
+  checkUpdates: () => request<Updates>("/updates/check", { method: "POST" }),
+  updateServer: (id: string) => request<RoutineRun>(`/servers/${id}/update`, { method: "POST" }),
+
   // routines
   routines: (id: string) => request<RoutinesState>(`/servers/${id}/routines`),
   createRoutine: (id: string, body: RoutineInput) =>
@@ -225,6 +235,10 @@ export const api = {
     request<SSHSession>(`/servers/${id}/ssh/sessions`, { method: "POST", body: JSON.stringify(body) }),
   setupSSH: (id: string, body: SSHOpenRequest) =>
     request<SSHSetupResult>(`/servers/${id}/ssh/setup`, { method: "POST", body: JSON.stringify(body) }),
+  sshLogin: (id: string) => request<{ available: boolean; login: SSHLogin | null }>(`/servers/${id}/ssh/login`),
+  saveSSHLogin: (id: string, body: { host: string; port: number; username: string; private_key: string; known_fingerprint?: string }) =>
+    request<SSHLogin>(`/servers/${id}/ssh/login`, { method: "PUT", body: JSON.stringify(body) }),
+  forgetSSHLogin: (id: string) => request<{ status: string }>(`/servers/${id}/ssh/login`, { method: "DELETE" }),
   /** 404 once the shell is gone; used to decide between resuming and re-dialling. */
   sshSession: (id: string, sid: string) => request<SSHSession>(`/servers/${id}/ssh/sessions/${sid}`),
   closeSSHSession: (id: string, sid: string) =>

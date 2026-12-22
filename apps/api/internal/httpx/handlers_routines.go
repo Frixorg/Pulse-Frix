@@ -265,6 +265,10 @@ func (s *Server) handleRunGet(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleRunStop(w http.ResponseWriter, r *http.Request) {
 	p := s.principal(r)
+	if run, err := s.routines.get(p.OrgID, r.PathValue("run")); err == nil && isUpdateRun(run) {
+		Fail(w, r, http.StatusConflict, CodeValidation, "an update cannot be stopped halfway; it undoes itself if it fails")
+		return
+	}
 	if !s.routines.requestStop(p.OrgID, r.PathValue("run")) {
 		Fail(w, r, http.StatusConflict, CodeValidation, "this run is already over")
 		return
@@ -294,7 +298,7 @@ func (s *Server) handleRoutineConnect(w http.ResponseWriter, r *http.Request) {
 		Fail(w, r, http.StatusBadRequest, CodeValidation, "invalid request body")
 		return
 	}
-	creds, problem := credentialsFrom(&req)
+	creds, problem := s.sshCredentials(p, srv.ID, &req)
 	if problem != "" {
 		Fail(w, r, http.StatusBadRequest, CodeValidation, problem)
 		return

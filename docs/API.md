@@ -80,6 +80,7 @@ on, so a self-hosted password account still gets them.
 | POST | `/account/password` | `{current_password, new_password}`; revokes every session the user holds and issues a fresh cookie to this browser |
 | GET / PATCH | `/account/profile` | name, email, linked sign-in methods; PATCH `{name}` → updated session payload |
 | GET | `/account/avatar` | the profile photo from the sign-in provider, served from this origin |
+| POST | `/account/identities/{provider}` | add a sign-in method; returns `{url}` to send the browser to. If it already opens another account that only the caller uses, that account's servers, history and settings move into this one and it is deleted. Ends at `/app/settings` with `linked=<servers moved>` or `link_error` |
 | GET | `/account/sessions` | this user's active sessions |
 | DELETE | `/account/sessions/{id}` | sign one out; `others` signs out every session but this one |
 
@@ -250,9 +251,13 @@ credentials supplied per request. Requires the `ssh.exec` permission
 - `POST /servers/{id}/ssh/setup` — one-click setup. Using the same credentials,
   authorises a freshly generated key on the host so later sessions need no
   password. Returns the steps performed, the `sshd` settings observed, the
-  public key, and the private key (returned once, never stored). It appends to
+  public key, and the private key (returned once, not stored). It appends to
   the user's `authorized_keys` only, replacing any key Pulse installed before,
   and never edits `sshd_config`.
+- `GET /servers/{id}/ssh/login` — the caller's saved login, without its key.
+  `PUT` `{host, port, username, private_key, known_fingerprint}` saves one,
+  encrypted; `DELETE` forgets it. `auth_method: "account"` then opens a session
+  with it, always to the host and user it was saved for.
 - `GET /servers/{id}/ssh/sessions/{sid}/attach` — WebSocket upgrade, authenticated
   by the session cookie. Binary frames carry terminal bytes verbatim; text
   frames carry `resize` and lifecycle messages.
@@ -273,6 +278,12 @@ All need `ssh.exec`. See [ROUTINES.md](./ROUTINES.md).
 
 - `GET /servers/{id}/routines` — routines, recent runs without output, and the
   login in use (never the key).
+- `GET /updates` — the version that runs, the newest one, what is new, and for
+  each server whether its Pulse is outdated. `POST /updates/check` looks again
+  now. See [UPDATES.md](./UPDATES.md).
+- `POST /servers/{id}/update` — updates Pulse on a server, as a run that
+  `GET /routine-runs/{run}` follows. `409 ROUTINE_NO_ACCESS` without a login for
+  the server, `409 ROUTINE_BUSY` if it is already being updated.
 - `POST /servers/{id}/routines`, `PUT /routines/{rid}`, `DELETE /routines/{rid}` —
   `{ name, dir, steps: [{ name, run }], telegram, timeout_minutes }`.
 - `POST /servers/{id}/routine-access` — same body as `ssh/setup`; installs and

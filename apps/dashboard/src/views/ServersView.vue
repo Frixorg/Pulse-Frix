@@ -127,10 +127,11 @@ async function removeFromDashboard() {
       </template>
     </PageHeader>
     <EmptyState
-      v-if="!loading && list.length === 0"
+      v-if="servers.loaded && list.length === 0"
       title="No servers yet"
       message="Run the installer on a VPS. In cloud mode the agent dials out and appears here automatically."
     />
+    <EmptyState v-else-if="!list.length && servers.error" title="Could not load your servers" message="They are still connected to your account. Pulse keeps trying." />
     <div v-else-if="view === 'cards'" class="fleet">
       <article v-for="s in list" :key="s.id" class="srv" @click="open(s.id)">
         <ServerRack :cpu="summaries[s.id]?.cpu_percent" :memory="summaries[s.id]?.mem_used_pct" :disk="summaries[s.id]?.disk_used_pct" :offline="isOffline(s)" />

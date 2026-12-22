@@ -7,7 +7,7 @@ It works out of the box — no build flags, no environment variables. It is the
 one part of Pulse, with [routines](./ROUTINES.md), that can change a server, so it is built as a separate path
 that does not weaken the read-only guarantees documented in
 [SAFETY_MODEL.md](./SAFETY_MODEL.md): it is gated on the `ssh.exec` permission,
-it cannot do anything without SSH credentials you type in, and the agent is
+it cannot do anything without SSH credentials you type in or a key you chose to save, and the agent is
 never involved.
 
 ---
@@ -85,9 +85,16 @@ What it does, over that one SSH connection:
 4. signs in again with the new key to prove it actually works;
 5. reports the `sshd` settings that decide whether key logins are possible.
 
-The private key is returned to your browser once and stored there (opt-out at
-setup time). It is never written to the Pulse database or logs. A different
-browser simply runs setup again.
+The private key is then saved with your account (opt-out at setup time), so the
+console opens on every device you sign in on, without running setup again. It is
+encrypted with AES-256-GCM under a key derived from `PULSE_SESSION_SECRET`,
+belongs to you alone (other people in the same organisation cannot use it), is
+only ever sent to the host and user it was made for, and is never returned by the
+API or written to a log. **Forget** on the SSH page deletes it.
+
+If the API has no `PULSE_SESSION_SECRET` of at least 32 characters, the key stays
+in this browser instead. Keys that an older version saved in a browser stay there
+until you press **Use on all my devices**.
 
 **What it will not do.** It never edits `sshd_config`, firewall rules, or any
 other file — a remote `sshd` rewrite is the classic way to lock yourself out, so
@@ -108,12 +115,12 @@ back.
 
 ## Credentials
 
-You type them per session. Pulse:
+Apart from the key above, you type them per session. Pulse:
 
 - uses them to open **one** connection and then drops them;
 - **never** writes them to the database, the logs, or an audit record;
-- remembers only the host, port and username on your device (localStorage), and
-  only if you tick *Remember host & username* — never a password or key. Those
+- remembers only the host, port and username with your account, so they are there
+  on your other devices too, and only if you tick *Remember host & username*. Those
   details are saved as you type, so a connection that fails does not cost you
   the retyping; unticking the box deletes what was stored.
 
@@ -131,7 +138,7 @@ over HTTPS**. Pulse Cloud and the Caddy-based self-hosted setup already do.
 
 ## Host keys
 
-The console pins host keys per `host:port` in your browser:
+The console pins host keys per `host:port` with your account:
 
 1. **First connection** — trust on first use. The fingerprint is shown and
    pinned, so you can verify it out of band:
@@ -140,7 +147,7 @@ The console pins host keys per `host:port` in your browser:
    ```
 2. **Later connections** — a different key is **refused**. The UI shows the
    trusted and the offered fingerprint side by side. If the change is legitimate
-   (a rebuild or reinstall), click *Forget the old key and try again*.
+   (a rebuild or reinstall), click *Trust the new key*, which accepts exactly the one shown.
 
 ---
 

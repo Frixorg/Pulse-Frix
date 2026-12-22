@@ -50,7 +50,7 @@ func oneDoc[T any](m *Memory, table map[string]json.RawMessage, keep func(*T) bo
 
 // dropServerRoutines mirrors ON DELETE CASCADE. Caller holds mu.
 func (m *Memory) dropServerRoutines(serverID string) {
-	for _, table := range []map[string]json.RawMessage{m.routines, m.runs, m.access} {
+	for _, table := range []map[string]json.RawMessage{m.routines, m.runs, m.access, m.consoles} {
 		for id, raw := range table {
 			var v struct {
 				ServerID string `json:"server_id"`
@@ -121,6 +121,26 @@ func (m *Memory) DeleteServerAccess(orgID, serverID string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	delete(m.access, serverID)
+	return nil
+}
+
+func (m *Memory) GetConsoleLogin(orgID, serverID, userID string) (*model.ServerAccess, error) {
+	return oneDoc(m, m.consoles, func(a *model.ServerAccess) bool {
+		return a.OrgID == orgID && a.ServerID == serverID && a.UserID == userID
+	})
+}
+
+func (m *Memory) SaveConsoleLogin(a *model.ServerAccess) error {
+	return putDoc(m, m.consoles, key(a.ServerID, a.UserID), a)
+}
+
+func (m *Memory) DeleteConsoleLogin(orgID, serverID, userID string) error {
+	if _, err := m.GetConsoleLogin(orgID, serverID, userID); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.consoles, key(serverID, userID))
 	return nil
 }
 

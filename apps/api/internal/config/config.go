@@ -50,6 +50,12 @@ type Config struct {
 	TelegramBotToken string
 	TelegramAPIURL   string
 
+	// Where new versions of Pulse come from. UpdateBase serves the repository's
+	// files and UpdateTarball its archive; both are for forks and tests.
+	UpdateCheck   bool
+	UpdateBase    string
+	UpdateTarball string
+
 	// Public base URL (used to build OIDC redirect URIs), e.g. https://pulse.frix.me.
 	PublicURL string
 	// OIDC providers configured from the environment (Google, Telegram, ...).
@@ -109,6 +115,10 @@ func Load() *Config {
 		EnableAutoUpdate:     boolEnv("ENABLE_AUTO_UPDATE", false),
 		EnableSSHConsole:     boolEnv("PULSE_SSH_CONSOLE", true),
 		EnableSetupWizard:    boolEnv("PULSE_SETUP_WIZARD", true),
+
+		UpdateCheck:   boolEnv("PULSE_UPDATE_CHECK", true),
+		UpdateBase:    strings.TrimRight(env("PULSE_UPDATE_BASE", "https://raw.githubusercontent.com/Frixorg/Pulse-Frix/main"), "/"),
+		UpdateTarball: env("PULSE_UPDATE_TARBALL", ""),
 
 		TelegramBotToken: env("TELEGRAM_BOT_TOKEN", ""),
 		TelegramAPIURL:   env("TELEGRAM_API_URL", ""),

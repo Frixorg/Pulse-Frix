@@ -65,6 +65,12 @@ Runs started from Telegram send step names, the last log lines and the result to
 your private chat with the bot, so they pass through Telegram. If you link your
 Telegram account, its numeric id and first name are stored until you unlink it.
 
+## SSH console
+
+If you use one-click SSH setup and leave the key saved, the control plane stores that
+key for you, encrypted, together with the host, port and username. **Forget** on the
+SSH page deletes it. See [SSH_CONSOLE.md](./SSH_CONSOLE.md).
+
 ## Data control
 
 - **Self-hosted:** you own all data; retention is configurable; `pulse uninstall`

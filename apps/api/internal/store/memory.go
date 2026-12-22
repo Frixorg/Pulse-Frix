@@ -40,6 +40,7 @@ type Memory struct {
 	routines    map[string]json.RawMessage // see memory_routines.go
 	runs        map[string]json.RawMessage
 	access      map[string]json.RawMessage
+	consoles    map[string]json.RawMessage
 	operators   map[string]json.RawMessage
 	events      []*model.Event
 	audit       []*model.AuditEntry
@@ -72,6 +73,7 @@ func NewMemory() *Memory {
 		routines:    map[string]json.RawMessage{},
 		runs:        map[string]json.RawMessage{},
 		access:      map[string]json.RawMessage{},
+		consoles:    map[string]json.RawMessage{},
 		operators:   map[string]json.RawMessage{},
 	}
 }
@@ -180,6 +182,21 @@ func (m *Memory) CountUsers() (int, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	return len(m.users), nil
+}
+
+func (m *Memory) ListPasswordAccounts() ([]PasswordAccount, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	var out []PasswordAccount
+	for id, u := range m.users {
+		if mem := m.memberships[id]; mem != nil && u.PasswordHash != "" && u.Email != "" {
+			out = append(out, PasswordAccount{Email: u.Email, Member: *mem})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		return m.users[out[i].Member.UserID].CreatedAt.Before(m.users[out[j].Member.UserID].CreatedAt)
+	})
+	return out, nil
 }
 
 func (m *Memory) UpdateUserEmail(orgID, userID, email string) error {
@@ -364,6 +381,15 @@ func (m *Memory) CreateEnrollmentToken(t *model.EnrollmentToken) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.enrollments[t.TokenHash] = t
+	return nil
+}
+
+func (m *Memory) RenewEnrollmentToken(t *model.EnrollmentToken) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if old, ok := m.enrollments[t.TokenHash]; !ok || old.UsedAt == nil {
+		m.enrollments[t.TokenHash] = t
+	}
 	return nil
 }
 

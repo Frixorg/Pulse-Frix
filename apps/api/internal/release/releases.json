@@ -1,0 +1,17 @@
+[
+  {
+    "version": "0.2.0",
+    "date": "2026-12-22",
+    "changes": [
+      "Update Pulse from the dashboard, with a backup first and a way back if something fails.",
+      "Servers and SSH access follow your account to every device.",
+      "A self-hosted Pulse connects the server it runs on by itself and keeps it after a reboot or a new install.",
+      "Signing in works on http://<ip>:<port>, without a domain."
+    ]
+  },
+  {
+    "version": "0.1.0",
+    "date": "2026-07-01",
+    "changes": ["First version."]
+  }
+]

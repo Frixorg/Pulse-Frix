@@ -347,7 +347,7 @@ func (e *enrollment) retryCredential(ctx context.Context) {
 // hostFingerprint is the small, non-identifying description the control plane
 // shows beside a server until the first discovery snapshot lands.
 func hostFingerprint() map[string]string {
-	hostname, _ := os.Hostname()
+	hostname := discovery.HostName()
 	return map[string]string{"hostname": hostname, "os": runtime.GOOS, "arch": runtime.GOARCH}
 }
 

@@ -60,6 +60,8 @@ type agentSnapshot struct {
 	Detectors      []agentDetector `json:"detectors"`
 	Resources      []agentResource `json:"resources"`
 	Topology       *agentTopology  `json:"topology,omitempty"`
+	AgentVersion   string          `json:"agent_version"`
+	BesideAPI      bool            `json:"beside_api"`
 }
 
 // loadSnapshot fetches and parses the latest discovery snapshot for a server,
@@ -115,7 +117,15 @@ func (s *Server) handleTopology(w http.ResponseWriter, r *http.Request) {
 		JSON(w, http.StatusOK, agentTopology{Nodes: []map[string]any{}, Edges: []map[string]any{}})
 		return
 	}
-	JSON(w, http.StatusOK, snap.Topology)
+	// A server where nothing is connected reports null, not an empty list.
+	topo := *snap.Topology
+	if topo.Nodes == nil {
+		topo.Nodes = []map[string]any{}
+	}
+	if topo.Edges == nil {
+		topo.Edges = []map[string]any{}
+	}
+	JSON(w, http.StatusOK, topo)
 }
 
 func (s *Server) handleServices(w http.ResponseWriter, r *http.Request) {

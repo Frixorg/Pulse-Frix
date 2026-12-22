@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/frix-me/pulse/agent/internal/model"
+	"github.com/frix-me/pulse/agent/internal/version"
 	"github.com/frix-me/pulse/agent/internal/redact"
 )
 
@@ -60,7 +61,7 @@ func New(detectors []Detector, opts ...Option) *Engine {
 // Run executes all detectors and returns a fully redacted snapshot.
 func (e *Engine) Run(ctx context.Context) *model.Snapshot {
 	start := time.Now()
-	hostname, _ := os.Hostname()
+	hostname := HostName()
 
 	results := make([]detectorOutcome, len(e.detectors))
 	var wg sync.WaitGroup
@@ -78,6 +79,8 @@ func (e *Engine) Run(ctx context.Context) *model.Snapshot {
 		ServerID:       e.serverID,
 		Hostname:       hostname,
 		GeneratedAt:    start.UTC(),
+		AgentVersion:   version.Version,
+		BesideAPI:      os.Getenv("PULSE_BESIDE_API") == "true",
 	}
 	for _, o := range results {
 		snap.Detectors = append(snap.Detectors, o.result)

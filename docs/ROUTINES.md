@@ -7,7 +7,7 @@ from the dashboard or from the Telegram bot. The usual one is a redeploy: go to
 ## Set up
 
 1. Open **Routines** and connect the server. Sign in once with a password, a
-   private key, or the key the SSH page saved in your browser.
+   private key, or the key the SSH page saved.
 2. Pick a suggested project (Pulse looks for git checkouts in the home folder,
    `/opt`, `/srv` and `/var/www`), or choose **New routine**.
 3. Press **Run**.

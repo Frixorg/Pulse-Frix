@@ -44,6 +44,8 @@ type Claims struct {
 	EmailVerified bool
 	Name          string
 	Picture       string // profile photo URL, when the provider shares one
+	// LinkUser is the account that asked to add this sign-in, as passed to Start.
+	LinkUser string
 }
 
 // discovery is the subset of the OIDC discovery document we use.
@@ -119,8 +121,9 @@ func (m *Manager) discover(ctx context.Context, p *provider) (*discovery, error)
 }
 
 // Start creates a PKCE + state challenge and returns the provider's
-// authorization URL to redirect the user to.
-func (m *Manager) Start(ctx context.Context, name string) (string, error) {
+// authorization URL to redirect the user to. linkUser is empty for a sign-in;
+// otherwise it names the signed-in user who is adding this provider.
+func (m *Manager) Start(ctx context.Context, name, linkUser string) (string, error) {
 	p, ok := m.providers[name]
 	if !ok {
 		return "", errors.New("unknown provider")
@@ -134,7 +137,7 @@ func (m *Manager) Start(ctx context.Context, name string) (string, error) {
 	challenge := s256(verifier)
 	state := randToken(24)
 	nonce := randToken(16)
-	m.states.put(state, stateData{Provider: name, Verifier: verifier, Nonce: nonce, Created: time.Now()})
+	m.states.put(state, stateData{Provider: name, Verifier: verifier, Nonce: nonce, LinkUser: linkUser, Created: time.Now()})
 
 	scopes := chooseScopes(p.cfg.Scopes, d.ScopesSupported)
 	q := url.Values{}
@@ -195,7 +198,7 @@ func (m *Manager) Callback(ctx context.Context, name, code, state string) (*Clai
 		return nil, err
 	}
 
-	claims := &Claims{Provider: name}
+	claims := &Claims{Provider: name, LinkUser: sd.LinkUser}
 	if tok.IDToken != "" {
 		if c := parseIDTokenClaims(tok.IDToken); c != nil {
 			claims.Subject = c.Sub
@@ -316,6 +319,7 @@ type stateData struct {
 	Provider string
 	Verifier string
 	Nonce    string
+	LinkUser string
 	Created  time.Time
 }
 

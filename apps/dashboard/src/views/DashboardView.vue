@@ -9,6 +9,7 @@ import StatCard from "@/components/cards/StatCard.vue";
 import MetricChart from "@/components/charts/MetricChart.vue";
 import HealthBadge from "@/components/status/HealthBadge.vue";
 import TopologyGraph from "@/components/topology/TopologyGraph.vue";
+import EmptyState from "@/components/EmptyState.vue";
 import OnboardingConnect from "@/components/OnboardingConnect.vue";
 import { bytes, uptime, tone, timeAgo } from "@/lib/format";
 
@@ -122,7 +123,12 @@ watch(() => selected.value?.id, () => {
 
 <template>
   <div>
-    <OnboardingConnect v-if="!selected" />
+    <!-- Only an account that really has no servers is told to install one. -->
+    <OnboardingConnect v-if="!selected && servers.loaded" />
+    <EmptyState v-else-if="!selected && servers.error" title="Could not load your servers" message="They are still connected to your account. Pulse keeps trying.">
+      <button type="button" class="btn btn-glass" :disabled="servers.loading" @click="servers.load()">Try again</button>
+    </EmptyState>
+    <EmptyState v-else-if="!selected" title="Loading your servers…" />
 
     <template v-else>
       <PageHeader title="Dashboard" subtitle="Is my infrastructure healthy?">

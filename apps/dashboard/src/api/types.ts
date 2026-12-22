@@ -476,7 +476,17 @@ export interface SSHCapabilities {
   can_use: boolean;
 }
 
-export type SSHAuthMethod = "password" | "key";
+/** "account" uses the key saved with the account; the API never returns it. */
+export type SSHAuthMethod = "password" | "key" | "account";
+
+/** The console login saved for a server, without its key. */
+export interface SSHLogin {
+  host: string;
+  port: number;
+  username: string;
+  fingerprint: string;
+  created_at: string;
+}
 
 export interface SSHOpenRequest {
   host: string;
@@ -540,6 +550,33 @@ export interface RoutinesState {
   access: { host: string; port: number; username: string; fingerprint: string; created_by: string; created_at: string } | null;
   routines: Routine[];
   runs: RoutineRun[];
+}
+export interface Release {
+  version: string;
+  date: string;
+  changes: string[];
+}
+export interface UpdateServer {
+  id: string;
+  version: string;
+  target: string;
+  outdated: boolean;
+  hosts_pulse: boolean;
+  connected: boolean;
+  run: RoutineRun | null;
+}
+export interface Updates {
+  self_hosted: boolean;
+  current: string;
+  latest: string;
+  checks: boolean;
+  checked_at: string | null;
+  check_error?: string;
+  news: Release[];
+  available: boolean;
+  reason?: string;
+  command: string;
+  servers: UpdateServer[];
 }
 export interface RoutineFolder {
   path: string;

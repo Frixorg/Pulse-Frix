@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { onMounted, ref, watch } from "vue";
+import { onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { RouterView, useRoute } from "vue-router";
 import AppSidebar from "@/components/navigation/AppSidebar.vue";
 import AppTopbar from "@/components/navigation/AppTopbar.vue";
 import AtmosphereBg from "@/components/AtmosphereBg.vue";
 import { useServersStore } from "@/stores/servers";
+import { useUpdatesStore } from "@/stores/updates";
 
 const servers = useServersStore();
 const route = useRoute();
@@ -13,7 +14,24 @@ const sidebarOpen = ref(false);
 // Component names, not route names.
 const KEEP_ALIVE = ["SshView"];
 
-onMounted(() => servers.load());
+// A device on a poor connection keeps trying until it has the list once.
+let retry: number | undefined;
+let gone = false;
+async function firstLoad() {
+  await servers.load();
+  if (!servers.loaded && !gone) retry = window.setTimeout(firstLoad, 5000);
+}
+const updates = useUpdatesStore();
+const lookAgain = window.setInterval(() => updates.load(), 30 * 60_000);
+onMounted(() => {
+  void firstLoad();
+  void updates.load();
+});
+onBeforeUnmount(() => {
+  gone = true;
+  clearInterval(lookAgain);
+  clearTimeout(retry);
+});
 watch(() => route.fullPath, () => (sidebarOpen.value = false));
 </script>
 

@@ -136,3 +136,17 @@ func runFixed(name string, args ...string) (string, error) {
 	out, err := cmd.Output()
 	return string(out), err
 }
+
+// HostName is the name of the machine being watched. In a container of its own
+// the agent would see the container's id, which changes with every update.
+func HostName() string {
+	if root := os.Getenv("PULSE_ROOTFS"); root != "" {
+		if b, err := os.ReadFile(strings.TrimRight(root, "/") + "/etc/hostname"); err == nil {
+			if name := strings.TrimSpace(string(b)); name != "" {
+				return name
+			}
+		}
+	}
+	name, _ := os.Hostname()
+	return name
+}

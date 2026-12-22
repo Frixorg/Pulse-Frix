@@ -220,6 +220,25 @@ func (p *Postgres) CountUsers() (int, error) {
 	return n, err
 }
 
+func (p *Postgres) ListPasswordAccounts() ([]PasswordAccount, error) {
+	rows, err := p.db.Query(`
+		SELECT u.email,m.org_id,m.user_id,m.role FROM users u JOIN memberships m ON m.user_id=u.id
+		WHERE COALESCE(u.password_hash,'')<>'' AND COALESCE(u.email,'')<>'' ORDER BY u.created_at,u.id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []PasswordAccount
+	for rows.Next() {
+		var a PasswordAccount
+		if err := rows.Scan(&a.Email, &a.Member.OrgID, &a.Member.UserID, &a.Member.Role); err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
 func (p *Postgres) UpdateUserEmail(orgID, userID, email string) error {
 	// The membership join keeps the update inside the caller's tenant.
 	res, err := p.db.Exec(`
@@ -361,6 +380,13 @@ func (p *Postgres) EnsureServer(orgID, serverID, hostname string, now time.Time,
 func (p *Postgres) CreateEnrollmentToken(t *model.EnrollmentToken) error {
 	_, err := p.db.Exec(`INSERT INTO enrollment_tokens(org_id,token_hash,expires_at,fingerprint,created_at) VALUES($1,$2,$3,$4,now())`,
 		t.OrgID, t.TokenHash, t.ExpiresAt, t.Fingerprint)
+	return err
+}
+
+func (p *Postgres) RenewEnrollmentToken(t *model.EnrollmentToken) error {
+	_, err := p.db.Exec(`INSERT INTO enrollment_tokens(org_id,token_hash,expires_at,created_at) VALUES($1,$2,$3,now())
+		ON CONFLICT (token_hash) DO UPDATE SET org_id=EXCLUDED.org_id,expires_at=EXCLUDED.expires_at
+		WHERE enrollment_tokens.used_at IS NULL`, t.OrgID, t.TokenHash, t.ExpiresAt)
 	return err
 }
 

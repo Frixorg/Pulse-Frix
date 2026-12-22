@@ -21,6 +21,16 @@ var ErrNotFound = errors.New("not found")
 // ErrAlreadyExists is returned when creating a duplicate (e.g. an email).
 var ErrAlreadyExists = errors.New("already exists")
 
+// ErrShared is returned when an account cannot be merged into another because
+// other people use it too.
+var ErrShared = errors.New("other people use this account")
+
+// ErrHasPassword is returned when merging would destroy a password login.
+var ErrHasPassword = errors.New("this account signs in with a password")
+
+// Reseal re-encrypts the key of an access record that changes owner.
+type Reseal func(old, now *model.ServerAccess)
+
 // MetricSample is one stored metrics reading with its ingest time. The Sample
 // is the raw agent metrics JSON; the handler extracts the requested series.
 type MetricSample struct {
@@ -52,6 +62,12 @@ type LogQuery struct {
 	Limit  int
 }
 
+// PasswordAccount is one account that signs in with an email and password.
+type PasswordAccount struct {
+	Email  string
+	Member model.Membership
+}
+
 // Store is the control-plane persistence interface.
 type Store interface {
 	// --- auth ---
@@ -62,10 +78,25 @@ type Store interface {
 	// it works for identity-provider users who share no email address.
 	GetMembership(orgID, userID string) (*model.Membership, error)
 
+	// ListPasswordAccounts returns every account that signs in with an email and
+	// password, oldest first. Recovery on a self-hosted control plane uses it.
+	ListPasswordAccounts() ([]PasswordAccount, error)
+
 	// UpsertOIDCUser finds the user for (provider, subject) or, on first login,
 	// creates a new tenant (org + owner user). Email may be empty. The name fills
 	// a blank one; a non-empty avatarURL always replaces the stored photo.
 	UpsertOIDCUser(provider, subject, email, name, avatarURL string) (*model.User, *model.Membership, error)
+
+	// FindIdentity returns the account an external sign-in belongs to.
+	FindIdentity(provider, subject string) (*model.User, *model.Membership, error)
+	// LinkIdentity adds an external sign-in to an existing account. It fails
+	// with ErrAlreadyExists when the sign-in belongs to any account.
+	LinkIdentity(orgID, userID, provider, subject string) error
+	// MergeAccounts moves everything of one account (servers, history, alerts,
+	// sign-in methods, sessions) into another and deletes the emptied one. The
+	// caller must have proof that one person holds both. reseal re-encrypts a
+	// stored key for its new owner.
+	MergeAccounts(from, into model.Membership, reseal Reseal) error
 
 	// CountUsers reports how many accounts exist across the whole control
 	// plane. It is deliberately NOT org-scoped: it answers exactly one
@@ -113,6 +144,9 @@ type Store interface {
 	EnsureServer(orgID, serverID, hostname string, now time.Time, status model.Health) error
 
 	CreateEnrollmentToken(t *model.EnrollmentToken) error
+	// RenewEnrollmentToken creates the token, or gives an unused one a new
+	// expiry. A token that was used stays used.
+	RenewEnrollmentToken(t *model.EnrollmentToken) error
 	ConsumeEnrollmentToken(hash string, now time.Time) (*model.EnrollmentToken, error)
 	CreateAgent(a *model.Agent) error
 	GetAgentByAgentID(agentID string) (*model.Agent, error)
@@ -177,6 +211,10 @@ type Store interface {
 	GetServerAccess(orgID, serverID string) (*model.ServerAccess, error)
 	SaveServerAccess(a *model.ServerAccess) error
 	DeleteServerAccess(orgID, serverID string) error
+	// Console logins: like ServerAccess, but one per person and server.
+	GetConsoleLogin(orgID, serverID, userID string) (*model.ServerAccess, error)
+	SaveConsoleLogin(a *model.ServerAccess) error
+	DeleteConsoleLogin(orgID, serverID, userID string) error
 	GetTelegramOperator(orgID, userID string) (*model.TelegramOperator, error)
 	// FindTelegramOperators returns every Pulse account a Telegram user linked.
 	// The bot has no session, so this is how it learns the organisation.
@@ -200,3 +238,14 @@ func withoutOutput(r *model.RoutineRun) {
 
 // RunsKept is how many runs of one server the history holds.
 const RunsKept = 50
+
+// moveAccess is an access record as its new owner holds it.
+func moveAccess(old model.ServerAccess, into model.Membership, reseal Reseal) model.ServerAccess {
+	now := old
+	now.OrgID = into.OrgID
+	if old.UserID != "" {
+		now.UserID = into.UserID
+	}
+	reseal(&old, &now)
+	return now
+}

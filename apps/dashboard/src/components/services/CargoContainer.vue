@@ -4,16 +4,16 @@ import type { Resource } from "@/api/types";
 import { bytes } from "@/lib/format";
 import { healthTone, isRunning, needsAttention, pct, ports, total } from "@/lib/resources";
 
-// One project drawn as the shipping container it is named after: corrugated
-// steel, corner castings, and doors that swing open when it is selected.
+// One project as a flat, minimal shipping container: a tinted box with fine
+// ribs, four corner blocks and a pair of doors that slide apart when open.
 const props = defineProps<{ name: string; items: Resource[]; open: boolean }>();
 defineEmits<{ (e: "toggle"): void }>();
 
-const PAINT = ["#b5492f", "#28618f", "#2f7355", "#8a6416", "#82374a", "#22747a", "#57549a", "#55616f"];
-const paint = computed(() => {
+const TINTS = ["#f0885c", "#5b9df5", "#4cc38a", "#d9a93a", "#e0709a", "#3fb8c4", "#9a86f0", "#8b9bb0"];
+const tint = computed(() => {
   let h = 7;
   for (const c of props.name) h = (h * 31 + c.charCodeAt(0)) >>> 0;
-  return PAINT[h % PAINT.length];
+  return TINTS[h % TINTS.length];
 });
 const running = computed(() => props.items.filter(isRunning).length);
 const bad = computed(() => props.items.filter(needsAttention).length);
@@ -29,248 +29,201 @@ const published = computed(() => [
     type="button"
     class="cargo"
     :class="{ open, empty: !items.length }"
-    :style="{ '--paint': paint }"
+    :style="{ '--tint': tint }"
     :aria-expanded="open"
-    :aria-label="`${name}: ${running} of ${items.length} running. ${open ? 'Close' : 'Open'}`"
+    :aria-label="`${name}: ${running} of ${items.length} running${bad ? `, ${bad} need attention` : ''}. ${open ? 'Close' : 'Open'}`"
     @click="$emit('toggle')"
   >
-    <span class="rail top"><i></i><i></i></span>
+    <i class="corner tl"></i><i class="corner tr"></i><i class="corner bl"></i><i class="corner br"></i>
     <span class="hull">
       <span class="side">
-        <span class="stencil">{{ name }}</span>
+        <span class="name">{{ name }}</span>
         <span class="count">
-          {{ items.length ? `${running}/${items.length} running` : "Empty" }}
+          {{ items.length ? `${running} of ${items.length} running` : "Empty" }}
           <em v-if="bad">{{ bad }} {{ bad === 1 ? "needs" : "need" }} attention</em>
         </span>
-        <span class="lights" aria-hidden="true">
-          <i v-for="r in items.slice(0, 18)" :key="r.id" :style="{ '--led': healthTone(r.health) }"></i>
-          <small v-if="items.length > 18">+{{ items.length - 18 }}</small>
+        <span class="load" aria-hidden="true">
+          <i v-for="r in items.slice(0, 24)" :key="r.id" :style="{ background: healthTone(r.health) }"></i>
         </span>
-        <span class="plate">
+        <span class="stats">
           <span><small>CPU</small>{{ pct(cpu) }}</span>
           <span><small>Memory</small>{{ mem === undefined ? "–" : bytes(mem) }}</span>
-          <span class="wide"><small>Published</small>{{ published.slice(0, 3).join(", ") || "none" }}{{ published.length > 3 ? ` +${published.length - 3}` : "" }}</span>
+          <span class="ports"><small>Ports</small>{{ published.slice(0, 2).join(", ") || "none" }}{{ published.length > 2 ? ` +${published.length - 2}` : "" }}</span>
         </span>
       </span>
-      <span class="doorway" aria-hidden="true">
-        <span class="inside"><i v-for="r in items.slice(0, 8)" :key="r.id"></i></span>
-        <span class="door l"><i></i></span>
-        <span class="door r"><i></i></span>
-      </span>
+      <span class="doors" aria-hidden="true"><i></i><i></i></span>
     </span>
-    <span class="rail bottom"><i></i><i></i></span>
   </button>
 </template>
 
 <style scoped>
 .cargo {
-  --dark: color-mix(in srgb, var(--paint) 68%, #000);
-  --edge: color-mix(in srgb, var(--paint) 82%, #000);
+  --line: color-mix(in srgb, var(--tint) 42%, var(--pulse-solid));
+  position: relative;
   display: block;
   width: 100%;
-  padding: 0;
+  padding: 4px;
   border: 0;
   background: none;
-  color: #fff;
+  color: var(--pulse-text);
   text-align: left;
   cursor: pointer;
+}
+/* Corner blocks sit just proud of the box: the detail that makes it read as a
+   container rather than a card. */
+.corner {
+  position: absolute;
+  width: 20px;
+  height: 14px;
   border-radius: 4px;
-  filter: drop-shadow(0 12px 14px rgba(0, 0, 0, 0.28));
-  transition: transform 0.2s cubic-bezier(0.2, 0.8, 0.2, 1);
+  background: var(--line);
+  transition: background 0.2s;
 }
-.cargo:hover {
-  transform: translateY(-3px);
+.tl {
+  top: 0;
+  left: 0;
 }
-.cargo.open {
-  transform: none;
+.tr {
+  top: 0;
+  right: 0;
 }
-.rail {
-  position: relative;
-  z-index: 1;
-  display: flex;
-  justify-content: space-between;
-  height: 11px;
-  background: linear-gradient(var(--edge), var(--dark));
+.bl {
+  bottom: 0;
+  left: 0;
 }
-.rail.top {
-  border-radius: 3px 3px 0 0;
-}
-.rail.bottom {
-  border-radius: 0 0 3px 3px;
-}
-/* Corner castings, with the slot a crane locks into. */
-.rail i {
-  width: 22px;
-  height: 15px;
-  margin-top: -2px;
-  border-radius: 2px;
-  background:
-    radial-gradient(ellipse 5px 3px at center, #14171c 96%, transparent) center / 100% 100%,
-    color-mix(in srgb, var(--paint) 45%, #9aa3ad);
+.br {
+  bottom: 0;
+  right: 0;
 }
 .hull {
+  position: relative;
   display: flex;
-  min-height: 168px;
+  min-height: 158px;
+  overflow: hidden;
+  border-radius: 6px;
+  border: 1.5px solid var(--line);
+  background: color-mix(in srgb, var(--tint) 9%, var(--pulse-solid));
+  transition: border-color 0.2s, background 0.2s;
+}
+.cargo:hover .hull {
+  background: color-mix(in srgb, var(--tint) 14%, var(--pulse-solid));
+}
+.cargo.open .hull,
+.cargo:hover .hull {
+  border-color: var(--tint);
+}
+.cargo.open .corner,
+.cargo:hover .corner {
+  background: var(--tint);
 }
 .side {
-  position: relative;
   flex: 1;
   min-width: 0;
   display: flex;
   flex-direction: column;
-  padding: 14px 14px 13px 16px;
-  /* Corrugation: a lit face, a flat, a shaded face, a trough. */
-  background: repeating-linear-gradient(
-    90deg,
-    color-mix(in srgb, var(--paint) 90%, #fff) 0 2px,
-    var(--paint) 2px 11px,
-    var(--edge) 11px 14px,
-    color-mix(in srgb, var(--paint) 88%, #000) 14px 21px
-  );
+  padding: 17px 16px 15px 18px;
 }
-.stencil {
+.name {
   font-family: var(--pulse-font-display);
-  font-size: 21px;
+  font-size: 18px;
   font-weight: 700;
-  line-height: 1.15;
+  line-height: 1.2;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
 }
 .count {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 8px;
-  margin-top: 3px;
+  gap: 2px 10px;
+  margin-top: 4px;
   font-size: 12.5px;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.55);
+  color: var(--pulse-text-muted);
 }
 .count em {
-  padding: 1px 7px;
-  border-radius: 4px;
-  background: #ffd23f;
-  color: #241a00;
   font-style: normal;
-  font-weight: 700;
-  font-size: 11.5px;
-  text-shadow: none;
+  color: var(--pulse-degraded);
 }
-.lights {
+/* One segment per service, coloured by its health. */
+.load {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 5px;
-  margin: 12px 0;
-  min-height: 9px;
+  gap: 3px;
+  height: 4px;
+  margin: 14px 0;
 }
-.lights i {
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  background: var(--led);
-  box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.35), 0 0 7px var(--led);
+.load i {
+  flex: 0 1 26px;
+  border-radius: 2px;
 }
-.lights small {
-  font-size: 11px;
-}
-/* The white data plate every real container carries. */
-.plate {
+.stats {
   display: flex;
-  gap: 4px 14px;
+  gap: 20px;
   margin-top: auto;
-  padding: 7px 10px;
-  border-radius: 3px;
-  background: #eceee9;
-  color: #1a1f26;
-  font-size: 12.5px;
+  font-size: 13.5px;
   font-weight: 700;
 }
-.plate > span {
+.stats > span {
   white-space: nowrap;
 }
-.plate .wide {
+.stats .ports {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.plate small {
+.stats small {
   display: block;
-  font-size: 10.5px;
-  font-weight: 500;
-  color: #525b66;
+  margin-bottom: 1px;
+  font-size: 11.5px;
+  font-weight: 400;
+  color: var(--pulse-text-muted);
 }
-.doorway {
-  position: relative;
-  width: 92px;
+.doors {
+  display: flex;
+  width: 76px;
   flex-shrink: 0;
-  display: flex;
-  border-left: 5px solid var(--dark);
-  background: #0c0e12;
-  perspective: 420px;
+  overflow: hidden;
+  border-left: 1.5px solid var(--line);
+  background: color-mix(in srgb, var(--tint) 34%, var(--pulse-solid));
 }
-.inside {
-  position: absolute;
-  inset: 16px 10px 8px;
-  display: flex;
-  flex-wrap: wrap-reverse;
-  align-content: flex-start;
-  gap: 3px;
-}
-.inside i {
-  width: calc(50% - 2px);
-  height: 26px;
-  border-radius: 2px;
-  background: linear-gradient(#c39a62, #96713f);
-  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.3), inset 0 8px 0 -6px rgba(255, 255, 255, 0.25);
-}
-.door {
+.doors i {
   position: relative;
   flex: 1;
-  background: linear-gradient(90deg, var(--paint), var(--edge));
-  box-shadow: inset 0 0 0 1px var(--dark);
-  transition: transform 0.45s cubic-bezier(0.3, 0.8, 0.3, 1);
+  /* Fine ribs, the only texture left. */
+  background:
+    linear-gradient(90deg, color-mix(in srgb, var(--tint) 24%, transparent) 1px, transparent 1px) 0 0 / 25% 100%,
+    color-mix(in srgb, var(--tint) 9%, var(--pulse-solid));
+  transition: transform 0.32s cubic-bezier(0.2, 0.8, 0.2, 1);
 }
-.door.l {
-  transform-origin: left;
+.doors i + i {
+  border-left: 1.5px solid var(--line);
 }
-.door.r {
-  transform-origin: right;
-}
-/* Locking bar and its handle. */
-.door::before {
+/* Handle. */
+.doors i::after {
   content: "";
   position: absolute;
-  top: 5px;
-  bottom: 5px;
-  left: calc(50% - 2px);
-  width: 4px;
+  top: calc(50% - 13px);
+  width: 3px;
+  height: 26px;
   border-radius: 2px;
-  background: linear-gradient(90deg, #dfe4e9, #8c969f);
+  background: var(--tint);
 }
-.door i {
-  position: absolute;
-  top: 58%;
-  left: calc(50% - 8px);
-  width: 16px;
-  height: 5px;
-  border-radius: 2px;
-  background: #cfd5da;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
+.doors i:first-child::after {
+  right: 7px;
 }
-.open .door.l {
-  transform: rotateY(-104deg);
+.doors i:last-child::after {
+  left: 7px;
 }
-.open .door.r {
-  transform: rotateY(104deg);
+.open .doors i:first-child {
+  transform: translateX(-62%);
 }
-.cargo.empty .hull {
-  opacity: 0.65;
+.open .doors i:last-child {
+  transform: translateX(62%);
+}
+.empty .hull {
+  border-style: dashed;
 }
 @media (prefers-reduced-motion: reduce) {
-  .cargo,
-  .door {
+  .doors i {
     transition: none;
   }
 }

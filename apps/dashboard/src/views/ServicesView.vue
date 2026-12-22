@@ -350,10 +350,10 @@ section {
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr));
   /* Dense lets the next containers fill the row beside an open one. */
   grid-auto-flow: row dense;
-  gap: 24px 20px;
+  gap: 16px;
 }
 .ghost {
-  height: 190px;
+  height: 166px;
   border-radius: 6px;
   background: var(--pulse-surface-2);
 }

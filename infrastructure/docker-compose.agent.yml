@@ -14,6 +14,8 @@ services:
   pulse-agent:
     build:
       context: ../agent
+      args:
+        VERSION: ${PULSE_VERSION:-0.1.0-dev}
     container_name: pulse-agent
     restart: unless-stopped
     # Host network + pid = accurate discovery (ports, processes) and a clean

@@ -551,6 +551,33 @@ export interface RoutinesState {
   routines: Routine[];
   runs: RoutineRun[];
 }
+export interface Release {
+  version: string;
+  date: string;
+  changes: string[];
+}
+export interface UpdateServer {
+  id: string;
+  version: string;
+  target: string;
+  outdated: boolean;
+  hosts_pulse: boolean;
+  connected: boolean;
+  run: RoutineRun | null;
+}
+export interface Updates {
+  self_hosted: boolean;
+  current: string;
+  latest: string;
+  checks: boolean;
+  checked_at: string | null;
+  check_error?: string;
+  news: Release[];
+  available: boolean;
+  reason?: string;
+  command: string;
+  servers: UpdateServer[];
+}
 export interface RoutineFolder {
   path: string;
   deploy: boolean;

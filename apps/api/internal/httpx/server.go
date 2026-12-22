@@ -14,6 +14,7 @@ import (
 	"github.com/frix-me/pulse/api/internal/metricsproxy"
 	"github.com/frix-me/pulse/api/internal/oidc"
 	"github.com/frix-me/pulse/api/internal/rbac"
+	"github.com/frix-me/pulse/api/internal/release"
 	"github.com/frix-me/pulse/api/internal/scanner"
 	"github.com/frix-me/pulse/api/internal/sshx"
 	"github.com/frix-me/pulse/api/internal/store"
@@ -51,7 +52,8 @@ type Server struct {
 	// fetchAvatar downloads a provider photo; replaced in tests.
 	fetchAvatar func(ctx context.Context, url string) ([]byte, string, error)
 
-	sites *siteChecker
+	sites    *siteChecker
+	releases *release.Checker
 
 	nonceOnce   sync.Once
 	nonceCacheV *nonceCache
@@ -96,6 +98,11 @@ func New(cfg *config.Config, st store.Store, logger *slog.Logger) *Server {
 	}
 	s.telegram = newTelegramService(s, telegram.New(cfg.TelegramAPIURL, cfg.TelegramBotToken))
 	s.routines = newRoutineRunner(s)
+	feed := ""
+	if cfg.UpdateCheck {
+		feed = cfg.UpdateBase + "/" + release.Path
+	}
+	s.releases = release.NewChecker(feed)
 	return s
 }
 
@@ -197,6 +204,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/v1/routines/{rid}", s.requirePerm(rbac.SSHExec, s.handleRoutineDelete))
 	mux.HandleFunc("POST /api/v1/routines/{rid}/run", s.requirePerm(rbac.SSHExec, s.handleRoutineRun))
 	mux.HandleFunc("GET /api/v1/routine-runs/{run}", s.requirePerm(rbac.SSHExec, s.handleRunGet))
+	// Updates of Pulse itself. Starting one needs what running a command needs.
+	mux.HandleFunc("GET /api/v1/updates", s.requirePerm(rbac.ServerRead, s.handleUpdates))
+	mux.Handle("POST /api/v1/updates/check",
+		s.linkLimiter.Middleware()(s.requirePerm(rbac.ServerRead, s.handleUpdatesCheck)))
+	mux.HandleFunc("POST /api/v1/servers/{id}/update", s.requirePerm(rbac.SSHExec, s.handleUpdateStart))
 	mux.HandleFunc("POST /api/v1/routine-runs/{run}/stop", s.requirePerm(rbac.SSHExec, s.handleRunStop))
 	// Which Telegram account is this person's, so the bot can run routines.
 	mux.HandleFunc("GET /api/v1/account/telegram", s.requireAuth(s.handleOperatorGet))

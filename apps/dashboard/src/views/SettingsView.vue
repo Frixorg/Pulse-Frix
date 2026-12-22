@@ -10,6 +10,7 @@ import PageHeader from "@/components/PageHeader.vue";
 import PasswordField from "@/components/PasswordField.vue";
 import ServerName from "@/components/ServerName.vue";
 import ToggleSwitch from "@/components/ToggleSwitch.vue";
+import UpdatesPanel from "@/components/UpdatesPanel.vue";
 import UserAvatar from "@/components/UserAvatar.vue";
 import { timeAgo } from "@/lib/format";
 import { reduceMotion, setReduceMotion, setThemePref, themePref, type ThemePref } from "@/lib/theme";
@@ -28,6 +29,7 @@ const TABS = [
   { id: "notifications", label: "Notifications" },
   { id: "appearance", label: "Appearance" },
   { id: "activity", label: "Activity", perm: "audit.read" },
+  { id: "updates", label: "Updates" },
   { id: "about", label: "About" },
 ];
 const tabs = computed(() => TABS.filter((t) => !t.perm || auth.can(t.perm)));
@@ -472,11 +474,13 @@ async function changePassword() {
       <p v-if="!audit.length && !auditLoading && !auditError" class="hint">Nothing recorded yet.</p>
     </section>
 
+    <UpdatesPanel v-else-if="tab === 'updates'" />
+
     <!-- About -->
     <template v-else>
       <section class="block">
         <h3>What Pulse can change</h3>
-        <p class="hint">The agent on your servers only reads. It never runs commands, edits configuration or restarts anything. The one exception is the SSH console, which acts only when you open a session yourself.</p>
+        <p class="hint">The agent on your servers only reads. It never runs commands, edits configuration or restarts anything. Changes happen only over SSH, and only when you start them: the SSH console, a routine, or an update of Pulse.</p>
       </section>
       <section class="block">
         <h3>Your access</h3>

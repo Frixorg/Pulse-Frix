@@ -278,6 +278,12 @@ All need `ssh.exec`. See [ROUTINES.md](./ROUTINES.md).
 
 - `GET /servers/{id}/routines` — routines, recent runs without output, and the
   login in use (never the key).
+- `GET /updates` — the version that runs, the newest one, what is new, and for
+  each server whether its Pulse is outdated. `POST /updates/check` looks again
+  now. See [UPDATES.md](./UPDATES.md).
+- `POST /servers/{id}/update` — updates Pulse on a server, as a run that
+  `GET /routine-runs/{run}` follows. `409 ROUTINE_NO_ACCESS` without a login for
+  the server, `409 ROUTINE_BUSY` if it is already being updated.
 - `POST /servers/{id}/routines`, `PUT /routines/{rid}`, `DELETE /routines/{rid}` —
   `{ name, dir, steps: [{ name, run }], telegram, timeout_minutes }`.
 - `POST /servers/{id}/routine-access` — same body as `ssh/setup`; installs and

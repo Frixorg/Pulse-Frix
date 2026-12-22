@@ -167,14 +167,6 @@ precheck() {
   ok "Prechecks passed"
 }
 
-# self_hosted_here tells whether this host already has a self-hosted Pulse. The
-# container is asked too, because older versions of this script let an agent-only
-# install overwrite the .env.
-self_hosted_here() {
-  if [ -d "$PULSE_HOME" ] && [ "$(env_value "$PULSE_HOME/.env" PULSE_MODE)" = "local" ]; then return 0; fi
-  [ "$(container_env pulse-api PULSE_MODE)" = "local" ]
-}
-
 # key_is_ours tells whether the Pulse on this host issued the enrollment key.
 key_is_ours() {
   local hash; hash="$(printf '%s' "$ENROLL_TOKEN" | sha256sum | cut -d' ' -f1)"
@@ -300,6 +292,7 @@ apply() {
 
   as_root tee "$env_file" >/dev/null <<EOF
 PULSE_MODE=$MODE
+PULSE_VERSION=$(pulse_version "$REPO_ROOT")
 PULSE_API_URL=$api_url
 DASHBOARD_DOMAIN=$DOMAIN
 DASHBOARD_PORT=$DASH_PORT
@@ -372,7 +365,8 @@ kept_value() {
 kept_settings() {
   local k v
   if [ "$SELF_HOSTED_HERE" != 1 ]; then return 0; fi
-  for k in TELEGRAM_BOT_TOKEN TELEGRAM_API_URL PULSE_SSH_CONSOLE PULSE_SETUP_WIZARD PULSE_CORS_ORIGINS; do
+  for k in TELEGRAM_BOT_TOKEN TELEGRAM_API_URL PULSE_SSH_CONSOLE PULSE_SETUP_WIZARD PULSE_CORS_ORIGINS \
+    PULSE_UPDATE_CHECK PULSE_UPDATE_BASE PULSE_UPDATE_TARBALL; do
     v="$(kept_value "$k")"
     if [ -n "$v" ]; then printf '%s=%s\n' "$k" "$v"; fi
   done
@@ -434,6 +428,7 @@ verify() {
   if have curl && [ "$HAS_DOCKER" = 1 ] && [ "$HAS_COMPOSE" = 1 ]; then
     for _ in $(seq 1 15); do
       if curl -fsS "$url" >/dev/null 2>&1; then ok "dashboard reachable at $url"; break; fi
+      if crash_looping pulse-api; then warn "the API keeps stopping; see 'docker logs pulse-api'"; break; fi
       sleep 2
     done
   fi
@@ -500,6 +495,7 @@ apply_cloud() {
   env_file="$PULSE_HOME/.env"
   as_root tee "$env_file" >/dev/null <<EOF
 PULSE_MODE=cloud
+PULSE_VERSION=$(pulse_version "$REPO_ROOT")
 PULSE_API_URL=$api_url
 AGENT_ENROLLMENT_TOKEN=$ENROLL_TOKEN
 PULSE_DATA_DIR=/data

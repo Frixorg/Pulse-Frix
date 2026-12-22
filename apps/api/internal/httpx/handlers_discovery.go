@@ -60,6 +60,8 @@ type agentSnapshot struct {
 	Detectors      []agentDetector `json:"detectors"`
 	Resources      []agentResource `json:"resources"`
 	Topology       *agentTopology  `json:"topology,omitempty"`
+	AgentVersion   string          `json:"agent_version"`
+	BesideAPI      bool            `json:"beside_api"`
 }
 
 // loadSnapshot fetches and parses the latest discovery snapshot for a server,

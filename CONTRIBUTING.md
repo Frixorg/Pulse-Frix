@@ -38,6 +38,13 @@ Conventional Commits: `feat:`, `fix:`, `docs:`, `refactor:`, `test:`, `chore:`,
 - Tests for discovery logic, safety-critical paths, and API handlers.
 - Pin dependencies; keep lockfiles updated; no unpinned remote scripts.
 
+## Versions
+
+A change people should get as an update adds an entry at the top of
+`apps/api/internal/release/releases.json`. See
+[UPDATES.md](./docs/UPDATES.md#publishing-a-version). Database migrations may only
+add things, because an update that is undone runs the older API on the new schema.
+
 ## Security
 
 Never commit keys/tokens/passwords — CI secret-scanning will fail the build.

@@ -68,7 +68,7 @@ jobs:
       - name: ShellCheck (errors only)
         run: |
           sudo apt-get update && sudo apt-get install -y shellcheck
-          shellcheck --severity=error installer/install.sh installer/uninstall.sh installer/lib/common.sh tests/non-destructive/run.sh tests/non-destructive/snapshot.sh
+          shellcheck --severity=error installer/install.sh installer/uninstall.sh installer/update.sh installer/lib/common.sh tests/non-destructive/run.sh tests/non-destructive/snapshot.sh
 
   nondestructive:
     name: Non-destructive install test

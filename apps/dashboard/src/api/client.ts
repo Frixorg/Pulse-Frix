@@ -38,6 +38,7 @@ import type {
   RoutineInput,
   RoutineRun,
   RoutinesState,
+  Updates,
   TelegramOperator,
 } from "./types";
 
@@ -202,6 +203,11 @@ export const api = {
     request<TelegramState>("/integrations/telegram/send", { method: "POST", body: JSON.stringify({ kind }) }),
   disconnectTelegram: () => request<TelegramState>("/integrations/telegram", { method: "DELETE" }),
   events: (limit = 50) => request<Page<EventItem>>(`/events?limit=${limit}`),
+
+  // updates of Pulse itself
+  updates: () => request<Updates>("/updates"),
+  checkUpdates: () => request<Updates>("/updates/check", { method: "POST" }),
+  updateServer: (id: string) => request<RoutineRun>(`/servers/${id}/update`, { method: "POST" }),
 
   // routines
   routines: (id: string) => request<RoutinesState>(`/servers/${id}/routines`),

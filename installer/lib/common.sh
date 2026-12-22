@@ -50,6 +50,24 @@ container_env() {
     | sed -n "s/^$2=//p" | head -n 1 || true
 }
 
+# self_hosted_here tells whether this host already has a self-hosted Pulse. The
+# container is asked too, because older versions of this script let an agent-only
+# install overwrite the .env.
+self_hosted_here() {
+  if [ -d "$PULSE_HOME" ] && [ "$(env_value "$PULSE_HOME/.env" PULSE_MODE)" = "local" ]; then return 0; fi
+  [ "$(container_env pulse-api PULSE_MODE)" = "local" ]
+}
+
+# crash_looping tells whether a container that was just created keeps dying.
+crash_looping() {
+  [ "$(docker inspect -f '{{.RestartCount}}' "$1" 2>/dev/null || echo 0)" -ge 3 ]
+}
+
+# pulse_version prints the version of the Pulse source in a folder.
+pulse_version() {
+  sed -n 's/^ *"version": *"\([0-9.]*\)".*/\1/p' "$1/apps/api/internal/release/releases.json" 2>/dev/null | head -n 1
+}
+
 # pulse_sql runs SQL from stdin in Pulse's own database container.
 pulse_sql() {
   as_root docker exec -i pulse-postgres psql -U pulse -d pulse -qtAX -v ON_ERROR_STOP=1 "$@"

@@ -4,6 +4,7 @@ import { api } from "@/api/client";
 import { useServersStore } from "@/stores/servers";
 import PageHeader from "@/components/PageHeader.vue";
 import CommandBlock from "@/components/CommandBlock.vue";
+import { SELF_HOSTED } from "@/lib/mode";
 import LinkSignIn from "@/components/LinkSignIn.vue";
 import BrandMark from "@/components/BrandMark.vue";
 
@@ -72,6 +73,14 @@ onBeforeUnmount(() => {
           You probably signed in another way there. Add that sign-in to this account and your servers appear here. Nothing has to run on them again.
         </p>
         <LinkSignIn @available="otherSignIn = $event" />
+      </div>
+
+      <div v-if="SELF_HOSTED && !servers.list.length" class="card">
+        <div class="font-medium">Did you have servers here before?</div>
+        <p class="text-sm text-muted mt-0.5 mb-3">
+          They may be in another account here. Run this on the server Pulse is installed on. It joins all accounts into the first one and gives you a new password.
+        </p>
+        <CommandBlock title="Pulse's own server" code="docker exec pulse-api pulse-api recover" />
       </div>
 
       <!-- Step 1 -->

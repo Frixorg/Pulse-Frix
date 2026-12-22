@@ -1,7 +1,9 @@
 # Self-Hosting Pulse
 
 Self-hosted mode keeps everything on your VPS: `browser → self-hosted dashboard →
-local Pulse API → local agent`. No data leaves the machine.
+local Pulse API → local agent`. No data leaves the machine. Pulse only reads a
+public file on GitHub to see if there is a new version, which
+[can be turned off](./UPDATES.md#turning-the-check-off).
 
 ## Requirements
 
@@ -89,6 +91,11 @@ The final install report ends with the line that matters most:
 ```text
 Existing services modified: 0
 ```
+
+## Updates
+
+The dashboard says when there is a new version, and **Settings → Updates**
+installs it with one click. See [UPDATES.md](./UPDATES.md).
 
 ## Another device, a reboot, or installing again
 

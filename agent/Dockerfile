@@ -24,7 +24,9 @@ RUN go build -trimpath \
         -X github.com/frix-me/pulse/agent/internal/version.Commit=${COMMIT} \
         -X github.com/frix-me/pulse/agent/internal/version.BuildDate=${BUILD_DATE}" \
       -o /out/pulse-agent ./cmd/pulse-agent && \
-    go build -trimpath -ldflags "-s -w" -o /out/pulse ./cmd/pulse
+    go build -trimpath \
+      -ldflags "-s -w -X github.com/frix-me/pulse/agent/internal/version.Version=${VERSION}" \
+      -o /out/pulse ./cmd/pulse
 
 # Seed an empty data dir so a fresh named volume mounted at /data inherits the
 # non-root owner below (Docker copies the image dir's ownership into a new

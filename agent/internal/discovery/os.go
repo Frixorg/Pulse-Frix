@@ -2,7 +2,6 @@ package discovery
 
 import (
 	"context"
-	"os"
 	"runtime"
 	"strconv"
 	"strings"
@@ -24,7 +23,7 @@ func (OSDetector) Available(context.Context) model.Availability {
 }
 
 func (OSDetector) Detect(context.Context) ([]model.Resource, error) {
-	hostname, _ := os.Hostname()
+	hostname := HostName()
 	osName, osVersion := parseOSRelease()
 	kernel := readTrim("/proc/sys/kernel/osrelease")
 	if kernel == "" {

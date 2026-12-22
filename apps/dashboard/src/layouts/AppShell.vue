@@ -5,6 +5,7 @@ import AppSidebar from "@/components/navigation/AppSidebar.vue";
 import AppTopbar from "@/components/navigation/AppTopbar.vue";
 import AtmosphereBg from "@/components/AtmosphereBg.vue";
 import { useServersStore } from "@/stores/servers";
+import { useUpdatesStore } from "@/stores/updates";
 
 const servers = useServersStore();
 const route = useRoute();
@@ -20,9 +21,15 @@ async function firstLoad() {
   await servers.load();
   if (!servers.loaded && !gone) retry = window.setTimeout(firstLoad, 5000);
 }
-onMounted(firstLoad);
+const updates = useUpdatesStore();
+const lookAgain = window.setInterval(() => updates.load(), 30 * 60_000);
+onMounted(() => {
+  void firstLoad();
+  void updates.load();
+});
 onBeforeUnmount(() => {
   gone = true;
+  clearInterval(lookAgain);
   clearTimeout(retry);
 });
 watch(() => route.fullPath, () => (sidebarOpen.value = false));

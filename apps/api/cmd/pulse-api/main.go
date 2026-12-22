@@ -18,10 +18,15 @@ import (
 	"github.com/frix-me/pulse/api/internal/auth"
 	"github.com/frix-me/pulse/api/internal/config"
 	"github.com/frix-me/pulse/api/internal/httpx"
+	"github.com/frix-me/pulse/api/internal/release"
 	"github.com/frix-me/pulse/api/internal/store"
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "version" {
+		fmt.Println(release.Current())
+		return
+	}
 	cfg := config.Load()
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	slog.SetDefault(logger)

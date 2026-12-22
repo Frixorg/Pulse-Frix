@@ -103,6 +103,10 @@ type Snapshot struct {
 	Detectors      []DetectorResult `json:"detectors"`
 	Resources      []Resource       `json:"resources"`
 	Topology       *Topology        `json:"topology,omitempty"`
+	AgentVersion   string           `json:"agent_version"`
+	// BesideAPI is set for the agent a self-hosted install starts next to its
+	// own API, so the dashboard knows which server Pulse itself runs on.
+	BesideAPI bool `json:"beside_api,omitempty"`
 }
 
 // CountByType returns a map of resource type -> count, useful for summaries.

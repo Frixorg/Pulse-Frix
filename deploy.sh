@@ -31,6 +31,10 @@ if [ "$PULL" = 1 ] && [ -d .git ]; then
   git pull --ff-only || info "git pull skipped (local changes or detached HEAD)"
 fi
 
+# The agent image carries the version it is built from.
+PULSE_VERSION="$(sed -n 's/^ *"version": *"\([0-9.]*\)".*/\1/p' apps/api/internal/release/releases.json | head -n 1)"
+export PULSE_VERSION
+
 info "Building and starting the Pulse Cloud stack..."
 "${DC[@]}" up -d --build
 

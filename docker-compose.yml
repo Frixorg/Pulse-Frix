@@ -73,6 +73,11 @@ services:
       # Browser SSH console (docs/SSH_CONSOLE.md). On by default; set
       # PULSE_SSH_CONSOLE=false in your .env to remove the terminal.
       PULSE_SSH_CONSOLE: ${PULSE_SSH_CONSOLE:-true}
+      # Looks for new versions of Pulse on GitHub (docs/UPDATES.md). The other
+      # two are for forks.
+      PULSE_UPDATE_CHECK: ${PULSE_UPDATE_CHECK:-true}
+      PULSE_UPDATE_BASE: ${PULSE_UPDATE_BASE:-}
+      PULSE_UPDATE_TARBALL: ${PULSE_UPDATE_TARBALL:-}
       # Telegram alerts (docs/TELEGRAM.md): a bot token from @BotFather.
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       TELEGRAM_API_URL: ${TELEGRAM_API_URL:-}
@@ -102,12 +107,15 @@ services:
   pulse-agent:
     build:
       context: ./agent
+      args:
+        VERSION: ${PULSE_VERSION:-0.1.0-dev}
     container_name: pulse-agent
     restart: unless-stopped
     environment:
       # The agent always uses the secure enroll+ingest path (cloud protocol),
       # pointed at the local API for self-hosted deployments.
       PULSE_MODE: cloud
+      PULSE_BESIDE_API: "true"
       PULSE_API_URL: http://pulse-api:8080
       PULSE_ENROLLMENT_TOKEN: ${AGENT_ENROLLMENT_TOKEN:-}
       PULSE_DATA_DIR: /data

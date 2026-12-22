@@ -220,8 +220,8 @@ onBeforeUnmount(() => {
         <footer v-if="run">
           <p v-if="running">You can close this. It keeps running on the server.</p>
           <p v-else>Started by {{ run.actor || "someone" }}, {{ new Date(run.started_at).toLocaleString() }}</p>
-          <button v-if="running" type="button" class="btn btn-danger" :disabled="stopping" @click="stop">{{ stopping ? "Stopping…" : "Stop" }}</button>
-          <template v-else>
+          <button v-if="running && !run.routine_id.startsWith('pulse-update:')" type="button" class="btn btn-danger" :disabled="stopping" @click="stop">{{ stopping ? "Stopping…" : "Stop" }}</button>
+          <template v-if="!running">
             <button v-if="canRepeat" type="button" class="btn btn-glass" @click="emit('again', run.routine_id)">Run again</button>
             <button type="button" class="btn btn-primary" @click="emit('close')">Close</button>
           </template>

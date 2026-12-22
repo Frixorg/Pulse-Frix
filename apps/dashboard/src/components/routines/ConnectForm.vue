@@ -8,14 +8,14 @@ import PasswordField from "@/components/PasswordField.vue";
 import SegControl from "@/components/SegControl.vue";
 
 // Gives Pulse a key of its own on a server, once.
-const props = defineProps<{ server: Server }>();
+const props = defineProps<{ server: Server; address?: string }>();
 const emit = defineEmits<{ (e: "connected"): void }>();
 
 // What the SSH page remembered for this server.
 const profile = sshProfile(props.server.id);
 const login = ref<SSHLogin | null>(null);
 const f = reactive({
-  host: profile?.host || props.server.hostname || "",
+  host: profile?.host || props.address || props.server.hostname || "",
   port: profile?.port || 22,
   username: profile?.username || "root",
   password: "",

@@ -119,31 +119,38 @@ func mustCIDRs(cidrs ...string) []*net.IPNet {
 	return out
 }
 
+// SafeDial opens a connection to a public address only. It re-validates the
+// destination at connect time, like SafeClient, which uses it.
+func SafeDial(timeout time.Duration) func(ctx context.Context, network, addr string) (net.Conn, error) {
+	dialer := &net.Dialer{Timeout: timeout}
+	return func(ctx context.Context, network, addr string) (net.Conn, error) {
+		host, port, err := net.SplitHostPort(addr)
+		if err != nil {
+			return nil, err
+		}
+		ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+		if err != nil {
+			return nil, err
+		}
+		if len(ips) == 0 {
+			return nil, fmt.Errorf("%w: no addresses", ErrBlocked)
+		}
+		for _, ip := range ips {
+			if !IPAllowed(ip.IP) {
+				return nil, fmt.Errorf("%w: dial to internal %s", ErrBlocked, ip.IP)
+			}
+		}
+		// Dial the first allowed IP explicitly to avoid a re-resolve.
+		return dialer.DialContext(ctx, network, net.JoinHostPort(ips[0].IP.String(), port))
+	}
+}
+
 // SafeClient returns an *http.Client whose dialer re-validates the destination
 // IP at connect time and whose redirect policy re-validates each hop. This
 // closes the gap where DNS could resolve differently between Validate() and the
 // actual dial.
 func SafeClient(timeout time.Duration) *http.Client {
-	dialer := &net.Dialer{Timeout: timeout}
-	transport := &http.Transport{
-		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-			host, port, err := net.SplitHostPort(addr)
-			if err != nil {
-				return nil, err
-			}
-			ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
-			if err != nil {
-				return nil, err
-			}
-			for _, ip := range ips {
-				if !IPAllowed(ip.IP) {
-					return nil, fmt.Errorf("%w: dial to internal %s", ErrBlocked, ip.IP)
-				}
-			}
-			// Dial the first allowed IP explicitly to avoid a re-resolve.
-			return dialer.DialContext(ctx, network, net.JoinHostPort(ips[0].IP.String(), port))
-		},
-	}
+	transport := &http.Transport{DialContext: SafeDial(timeout)}
 	return &http.Client{
 		Timeout:   timeout,
 		Transport: transport,

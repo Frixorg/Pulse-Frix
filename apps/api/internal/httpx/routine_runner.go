@@ -443,6 +443,18 @@ func (r *routineRunner) follow(l *liveRun) (status model.RunStatus, reason strin
 // exitMessage names the last line a failed step printed. A script under `set -e`
 // can stop without an error of its own, which looks as if Pulse cut it off.
 func exitMessage(st model.RunStep, code int) string {
+	// A tool's own words beat the last line, which is often just progress.
+	lines := strings.Split(outputTail(st.Output, 12, 200), "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		line := strings.TrimSpace(lines[i])
+		if low := strings.ToLower(line); !strings.HasPrefix(low, "error:") && !strings.HasPrefix(low, "fatal:") {
+			continue
+		}
+		if strings.HasSuffix(line, ":") && i+1 < len(lines) {
+			line += " " + strings.TrimSpace(lines[i+1])
+		}
+		return fmt.Sprintf("“%s” failed (exit code %d). %s", st.Name, code, line)
+	}
 	msg := fmt.Sprintf("“%s” ended itself with exit code %d", st.Name, code)
 	if last := outputTail(st.Output, 1, 120); last != "" {
 		return msg + ", right after printing: " + last

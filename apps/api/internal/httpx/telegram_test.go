@@ -26,6 +26,8 @@ type fakeTelegram struct {
 	updates []map[string]any
 	edits   []string
 	answers []string
+	uploads []string
+	calls   []string
 	rows    string         // the buttons under the newest message or edit
 	fail    map[string]any // sendMessage answers with this when set
 }
@@ -58,7 +60,32 @@ func (f *fakeTelegram) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case strings.HasSuffix(r.URL.Path, "/answerCallbackQuery"):
 		f.answers = append(f.answers, f.read(r))
 		reply(true)
+	case strings.HasSuffix(r.URL.Path, "/sendPhoto"):
+		if f.fail != nil {
+			_ = json.NewEncoder(w).Encode(f.fail)
+			return
+		}
+		if strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/") {
+			_ = r.ParseMultipartForm(1 << 20)
+			f.uploads = append(f.uploads, "sendPhoto")
+			f.sent, f.rows = append(f.sent, r.FormValue("caption")), r.FormValue("reply_markup")
+		} else {
+			f.sent = append(f.sent, f.read(r))
+		}
+		reply(map[string]any{"message_id": 7, "photo": []map[string]any{{"file_id": "small"}, {"file_id": "big"}}})
+	case strings.HasSuffix(r.URL.Path, "/setMyProfilePhoto"):
+		_ = r.ParseMultipartForm(1 << 20)
+		file, _, err := r.FormFile("avatar")
+		if err == nil && strings.Contains(r.FormValue("photo"), "attach://avatar") {
+			head := make([]byte, 3)
+			_, _ = file.Read(head)
+			if string(head) == "\xff\xd8\xff" {
+				f.uploads = append(f.uploads, "avatar")
+			}
+		}
+		reply(true)
 	default:
+		f.calls = append(f.calls, r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:])
 		reply(true)
 	}
 }
@@ -66,13 +93,14 @@ func (f *fakeTelegram) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func (f *fakeTelegram) read(r *http.Request) string {
 	var m struct {
 		Text string          `json:"text"`
+		Cap  string          `json:"caption"`
 		Rows json.RawMessage `json:"reply_markup"`
 	}
 	_ = json.NewDecoder(r.Body).Decode(&m)
 	if !strings.HasSuffix(r.URL.Path, "/answerCallbackQuery") {
 		f.rows = string(m.Rows)
 	}
-	return m.Text
+	return m.Text + m.Cap
 }
 
 func (f *fakeTelegram) take() []string {
@@ -128,7 +156,7 @@ func TestTelegramAlertLifecycle(t *testing.T) {
 
 	s.telegram.deliverAll(ctx, time.Now().UTC())
 	got := fake.take()
-	if len(got) != 1 || !strings.Contains(got[0], "CRITICAL · Hot &amp; bothered") || !strings.Contains(got[0], "web&lt;1&gt;") {
+	if len(got) != 1 || !strings.Contains(got[0], "Hot &amp; bothered") || !strings.Contains(got[0], "Critical") || !strings.Contains(got[0], "web&lt;1&gt;") {
 		t.Fatalf("firing message wrong: %q", got)
 	}
 	s.telegram.deliverAll(ctx, time.Now().UTC())
@@ -139,7 +167,7 @@ func TestTelegramAlertLifecycle(t *testing.T) {
 	setCPU(st, org, "10")
 	_ = s.evaluateAlerts(org)
 	s.telegram.deliverAll(ctx, time.Now().UTC())
-	if got := fake.take(); len(got) != 1 || !strings.Contains(got[0], "RESOLVED") {
+	if got := fake.take(); len(got) != 1 || !strings.Contains(got[0], "Back to normal") {
 		t.Fatalf("want one recovery, got %q", got)
 	}
 }
@@ -408,7 +436,7 @@ func TestTelegramExpiredCodeGetsAnAnswer(t *testing.T) {
 	post := telegram.Update{ChannelPost: &telegram.Message{Chat: telegram.Chat{ID: -5, Type: "channel"}, Text: "PULSE-GONE"}}
 	s.telegram.handleUpdate(context.Background(), post)
 	s.telegram.handleUpdate(context.Background(), post)
-	if got := fake.take(); len(got) != 1 || !strings.Contains(got[0], "expired") {
+	if got := fake.take(); len(got) != 1 || !strings.Contains(got[0], "no longer works") {
 		t.Fatalf("want one answer, got %q", got)
 	}
 	post.ChannelPost.Text = "just talking"
@@ -416,5 +444,76 @@ func TestTelegramExpiredCodeGetsAnAnswer(t *testing.T) {
 	s.telegram.handleUpdate(context.Background(), post)
 	if got := fake.take(); len(got) != 0 {
 		t.Fatalf("answered ordinary chatter: %q", got)
+	}
+}
+
+// The profile is set once: what the owner changes in BotFather later stays.
+func TestTelegramProfileOnce(t *testing.T) {
+	s, fake, _, _ := newTelegramTest(t)
+	s.telegram.setUpProfile(context.Background())
+	if len(fake.uploads) != 1 || !has(fake.calls, "setMyDescription") || !has(fake.calls, "setMyShortDescription") {
+		t.Fatalf("profile not set: %q %q", fake.uploads, fake.calls)
+	}
+	s.telegram.setUpProfile(context.Background())
+	if len(fake.uploads) != 1 {
+		t.Fatalf("picture sent again")
+	}
+	if n := len([]rune(botShort)); n > 120 {
+		t.Errorf("short description has %d characters", n)
+	}
+	if n := len([]rune(botLong)); n > 512 {
+		t.Errorf("description has %d characters", n)
+	}
+}
+
+func TestTelegramHelloAndMenu(t *testing.T) {
+	s, fake, st, org := newTelegramTest(t)
+	s.cfg.PublicURL = "https://pulse.example.com"
+	ctx, tg := context.Background(), s.telegram
+	tg.handleUpdate(ctx, dm(7, "/start"))
+	if got := fake.take(); !has(got, "Hi, I'm Pulse") || len(fake.uploads) != 1 || !strings.Contains(fake.rows, "https://pulse.example.com/app/alerts") {
+		t.Fatalf("hello: %q %v %s", got, fake.uploads, fake.rows)
+	}
+	// The second banner reuses the picture Telegram already has.
+	tg.handleUpdate(ctx, dm(8, "/start"))
+	if got := fake.take(); !has(got, "Hi, I'm Pulse") || len(fake.uploads) != 1 {
+		t.Fatalf("second hello: %q %v", got, fake.uploads)
+	}
+	click := func(from, chat int64, data string) {
+		tg.pressed = map[int64]time.Time{}
+		tg.handleUpdate(ctx, telegram.Update{Callback: &telegram.Callback{ID: "1", From: telegram.User{ID: from}, Data: data,
+			Message: &telegram.Message{ID: 7, Chat: telegram.Chat{ID: chat}}}})
+	}
+	// Nobody sees anything about a server from a chat that is not connected.
+	click(7, 7, "m:status")
+	if len(fake.edits) != 0 || !has(fake.answers, "not connected") {
+		t.Fatalf("stranger: %q %q", fake.edits, fake.answers)
+	}
+
+	seedServer(t, st, org, "95")
+	seedLink(t, st, org, model.TelegramSettings{})
+	servers, _ := st.ListServers(org)
+	fake.answers = nil
+	click(9, -100, "m:now:"+servers[0].ID)
+	if !has(fake.answers, "CPU 95%") || len(fake.take()) != 0 {
+		t.Fatalf("a look at the server: %q", fake.answers)
+	}
+	click(9, -100, "m:status")
+	if !has(fake.edits, "Server status") || len(fake.take()) != 0 {
+		t.Fatalf("refresh must redraw, not post: %q", fake.edits)
+	}
+	fake.edits = nil
+	click(9, -100, "m:home")
+	if len(fake.edits) != 0 {
+		t.Fatalf("the menu is for private chats: %q", fake.edits)
+	}
+}
+
+func TestTelegramNoButtonsWithoutPublicAddress(t *testing.T) {
+	s, _, _, _ := newTelegramTest(t)
+	for _, u := range []string{"", "http://localhost:3000", "pulse.example.com"} {
+		if s.cfg.PublicURL = u; s.linkRow("x", "/", "") != nil {
+			t.Errorf("%q would make Telegram refuse the message", u)
+		}
 	}
 }

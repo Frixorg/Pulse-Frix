@@ -3,16 +3,27 @@ package scanner
 import (
 	"context"
 	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
+	"regexp"
+	"sort"
 	"strings"
+	"sync"
+	"time"
 )
 
 // maxBody caps how much of a response body we read into memory per probe.
 const maxBody = 128 << 10 // 128 KiB
+
+// sitesAtOnce is how many sites a check looks at in parallel.
+const sitesAtOnce = 6
 
 // httpResult is a captured HTTP response (headers + a bounded body snippet).
 // FinalURL is the URL after any redirects the safe client followed, which lets
@@ -23,6 +34,7 @@ type httpResult struct {
 	Body     string
 	Cookies  []*http.Cookie
 	FinalURL string
+	TLS      *tls.ConnectionState
 	Err      error
 }
 
@@ -37,7 +49,7 @@ func (in *Input) doReq(ctx context.Context, method, rawURL string, headers map[s
 		return &httpResult{Err: err}
 	}
 	req.Header.Set("User-Agent", "PulseFrix-SecurityScanner/1.0 (+non-destructive)")
-	req.Header.Set("Accept", "*/*")
+	req.Header.Set("Accept", "text/html,*/*;q=0.8")
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
@@ -52,32 +64,94 @@ func (in *Input) doReq(ctx context.Context, method, rawURL string, headers map[s
 		final = resp.Request.URL.String()
 	}
 	return &httpResult{
-		Status:   resp.StatusCode,
-		Header:   resp.Header,
-		Body:     string(body),
-		Cookies:  resp.Cookies(),
-		FinalURL: final,
+		Status: resp.StatusCode, Header: resp.Header, Body: string(body),
+		Cookies: resp.Cookies(), FinalURL: final, TLS: resp.TLS,
 	}
 }
 
-// getRoot fetches (and caches for the scan) a GET of the target's root URL, so
-// the header-family checks don't each re-request the same page.
-func (in *Input) getRoot(ctx context.Context, t Target) *httpResult {
+func (r *httpResult) html() bool { return strings.Contains(r.Header.Get("Content-Type"), "html") }
+
+// front fetches a site's front page once per scan.
+func (in *Input) front(ctx context.Context, t Target) *httpResult {
 	in.mu.Lock()
-	if in.rootCache == nil {
-		in.rootCache = map[string]*httpResult{}
-	}
-	if r, ok := in.rootCache[t.URL]; ok {
-		in.mu.Unlock()
+	r := in.pages[t.URL]
+	in.mu.Unlock()
+	if r != nil {
 		return r
 	}
-	in.mu.Unlock()
-
-	r := in.doReq(ctx, http.MethodGet, t.URL, nil)
+	r = in.doReq(ctx, http.MethodGet, t.URL+"/", nil)
+	if ctx.Err() != nil {
+		return r // says nothing about the site
+	}
 	in.mu.Lock()
-	in.rootCache[t.URL] = r
-	in.mu.Unlock()
+	defer in.mu.Unlock()
+	if in.pages == nil {
+		in.pages = map[string]*httpResult{}
+	}
+	in.pages[t.URL] = r
 	return r
+}
+
+// eachSite calls fn for every site that answers, a few at a time, and returns
+// how many did. A site that only redirects to another one is looked at once,
+// under the name visitors end up on; one that leads to somebody else's site is
+// left out. fn's results come back in the order of the sites.
+func eachSite[T any](ctx context.Context, in *Input, fn func(host string, t Target, front *httpResult) []T) (int, []T) {
+	fronts := make([]*httpResult, len(in.Targets))
+	parallel(len(in.Targets), func(i int) { fronts[i] = in.front(ctx, in.Targets[i]) })
+
+	own := map[string]bool{}
+	for _, t := range in.Targets {
+		own[strings.ToLower(t.FQDN)] = true
+	}
+	var pick []int
+	seen := map[string]bool{}
+	for i, f := range fronts {
+		if f.Err != nil {
+			continue
+		}
+		host := hostname(f.FinalURL)
+		if len(in.Targets) > 0 && host != hostname(in.Targets[i].URL) && !own[host] {
+			continue
+		}
+		if key := hostOf(f.FinalURL); !seen[key] {
+			seen[key] = true
+			pick = append(pick, i)
+		}
+	}
+	out := make([][]T, len(pick))
+	parallel(len(pick), func(n int) {
+		f := fronts[pick[n]]
+		u, _ := url.Parse(f.FinalURL)
+		t := in.Targets[pick[n]]
+		host := hostname(f.FinalURL)
+		if host != hostname(t.URL) {
+			t = Target{URL: u.Scheme + "://" + u.Host, FQDN: host, TLS: u.Scheme == "https"}
+		} else if u.Scheme == "https" {
+			t.URL, t.TLS = "https://"+u.Host, true
+		}
+		out[n] = fn(t.FQDN, t, f)
+	})
+	var all []T
+	for _, o := range out {
+		all = append(all, o...)
+	}
+	return len(pick), all
+}
+
+func parallel(n int, fn func(int)) {
+	var wg sync.WaitGroup
+	slots := make(chan struct{}, sitesAtOnce)
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		slots <- struct{}{}
+		go func() {
+			defer wg.Done()
+			defer func() { <-slots }()
+			fn(i)
+		}()
+	}
+	wg.Wait()
 }
 
 func marker() string {
@@ -91,430 +165,675 @@ func hostOf(rawURL string) string {
 	if err != nil {
 		return rawURL
 	}
-	return u.Host
+	return strings.ToLower(u.Host)
 }
+
+func hostname(rawURL string) string {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return rawURL
+	}
+	return strings.ToLower(u.Hostname())
+}
+
+const noSites = "No public site answered"
 
 // activeChecks are safe, read-shaped HTTP probes against the server's own public
 // endpoints. None of them attempt destructive exploitation.
 func activeChecks() []checkDef {
 	return []checkDef{
 		{
-			meta: Check{ID: "http-security-headers", Category: "api-security", Kind: KindActive, Name: "HTTP Security Headers", OWASP: owaspA05,
-				Description: "Live check of response headers: HSTS, CSP, X-Content-Type-Options, Referrer-Policy, Permissions-Policy."},
-			run: func(ctx context.Context, in *Input, emit emitFunc, log logFunc) {
-				for _, t := range in.Targets {
-					r := in.getRoot(ctx, t)
-					if r.Err != nil {
-						log(LogWarn, hostOf(t.URL)+" unreachable: "+r.Err.Error())
-						continue
-					}
-					log(LogInfo, fmt.Sprintf("%s → %d, inspecting headers", hostOf(t.URL), r.Status))
-					want := []struct{ header, label, rec string }{
-						{"Strict-Transport-Security", "HSTS", "Add 'Strict-Transport-Security: max-age=63072000; includeSubDomains; preload'."},
-						{"Content-Security-Policy", "Content-Security-Policy", "Define a CSP that restricts script/style/connect sources."},
-						{"X-Content-Type-Options", "X-Content-Type-Options", "Add 'X-Content-Type-Options: nosniff'."},
-						{"Referrer-Policy", "Referrer-Policy", "Add 'Referrer-Policy: strict-origin-when-cross-origin'."},
-						{"Permissions-Policy", "Permissions-Policy", "Add a Permissions-Policy to disable unused browser features."},
-					}
-					var missing []string
-					for _, w := range want {
-						if r.Header.Get(w.header) == "" {
-							missing = append(missing, w.label)
-							emit(Finding{
-								ID: "hdr-" + w.header + "-" + t.FQDN, Severity: SeverityLow, CVSS: 3.1, CWE: "CWE-693",
-								Title: "Missing " + w.label + " header", Resource: t.URL,
-								Detail:         t.FQDN + " responds without the " + w.label + " header.",
-								Recommendation: w.rec,
-								References:     []string{"https://owasp.org/www-project-secure-headers/"},
-							})
-						}
-					}
-					if len(missing) == 0 {
-						log(LogSuccess, hostOf(t.URL)+" sets all core security headers")
-					}
-				}
-			},
+			meta: Check{ID: "certificates", Category: "encryption", Kind: KindActive, Name: "Certificates", OWASP: owaspA02,
+				Description: "What each site really sends to browsers"},
+			unit: "site", none: "No site with HTTPS was found", run: runCertificates,
 		},
 		{
-			meta: Check{ID: "https-enforcement", Category: "crypto-transport", Kind: KindActive, Name: "HTTPS Enforcement", OWASP: owaspA02,
-				Description: "Confirms plain HTTP redirects to HTTPS and that HSTS is present."},
-			run: func(ctx context.Context, in *Input, emit emitFunc, log logFunc) {
-				for _, t := range in.Targets {
-					httpURL := "http://" + t.FQDN + "/"
-					// The safe client follows redirects, so a well-configured
-					// server lands on an https:// FinalURL; a bad one stays http.
-					r := in.doReq(ctx, http.MethodGet, httpURL, nil)
-					if r.Err != nil {
-						log(LogInfo, t.FQDN+" has no reachable plain-HTTP listener: "+r.Err.Error())
-						continue
-					}
-					if strings.HasPrefix(strings.ToLower(r.FinalURL), "https://") {
-						log(LogSuccess, t.FQDN+" redirects HTTP → HTTPS")
-						continue
-					}
-					if r.Status == 200 {
-						emit(Finding{
-							ID: "http-no-redirect-" + t.FQDN, Severity: SeverityMedium, CVSS: 5.9, CWE: "CWE-319",
-							Title: "Plain HTTP is served without redirect to HTTPS", Resource: httpURL,
-							Detail:         t.FQDN + " answers on http:// with 200 and never lands on https://. Traffic (and cookies) can be sent in cleartext.",
-							Evidence:       fmt.Sprintf("GET %s → %d (final: %s)", httpURL, r.Status, r.FinalURL),
-							Recommendation: "Return a 301 to the https:// URL for all plain-HTTP requests, then enable HSTS.",
-							References:     []string{"https://owasp.org/Top10/A02_2021-Cryptographic_Failures/"},
-						})
-					}
-				}
-			},
+			meta: Check{ID: "https", Category: "encryption", Kind: KindActive, Name: "Always HTTPS", OWASP: owaspA02,
+				Description: "Plain HTTP visitors are sent to HTTPS"},
+			unit: "site", none: noSites, run: runHTTPS,
 		},
 		{
-			meta: Check{ID: "cookie-security", Category: "auth-session", Kind: KindActive, Name: "Cookie Security Flags", OWASP: owaspA05,
-				Description: "Checks Set-Cookie for Secure, HttpOnly and SameSite."},
-			run: func(ctx context.Context, in *Input, emit emitFunc, log logFunc) {
-				for _, t := range in.Targets {
-					r := in.getRoot(ctx, t)
-					if r.Err != nil {
-						continue
-					}
-					for _, c := range r.Cookies {
-						var flags []string
-						if !c.Secure {
-							flags = append(flags, "Secure")
-						}
-						if !c.HttpOnly {
-							flags = append(flags, "HttpOnly")
-						}
-						if c.SameSite == http.SameSiteNoneMode || c.SameSite == http.SameSiteDefaultMode {
-							flags = append(flags, "SameSite")
-						}
-						if len(flags) > 0 {
-							emit(Finding{
-								ID: "cookie-" + t.FQDN + "-" + c.Name, Severity: SeverityMedium, CVSS: 5.4, CWE: "CWE-1004",
-								Title: "Cookie '" + c.Name + "' missing " + strings.Join(flags, "/"), Resource: t.URL,
-								Detail:         "The cookie '" + c.Name + "' is set without " + strings.Join(flags, ", ") + ". This exposes it to theft (no Secure/HttpOnly) or CSRF (weak SameSite).",
-								Evidence:       "Set-Cookie: " + c.Name,
-								Recommendation: "Set the Secure and HttpOnly flags and SameSite=Lax (or Strict) on session cookies.",
-								References:     []string{"https://owasp.org/www-community/controls/SecureCookieAttribute"},
-							})
-						}
-					}
-				}
-			},
+			meta: Check{ID: "tls-versions", Category: "encryption", Kind: KindActive, Name: "Old TLS versions", OWASP: owaspA02,
+				Description: "TLS 1.0 and 1.1 are refused"},
+			unit: "site", none: "No site with HTTPS answered", run: runTLSVersions,
 		},
 		{
-			meta: Check{ID: "cors-policy", Category: "api-security", Kind: KindActive, Name: "CORS Misconfiguration", OWASP: owaspA05,
-				Description: "Sends a foreign Origin and checks whether it is reflected with credentials."},
-			run: func(ctx context.Context, in *Input, emit emitFunc, log logFunc) {
-				const evil = "https://pulse-scanner.example"
-				for _, t := range in.Targets {
-					r := in.doReq(ctx, http.MethodGet, t.URL, map[string]string{"Origin": evil})
-					if r.Err != nil {
-						continue
-					}
-					acao := r.Header.Get("Access-Control-Allow-Origin")
-					acac := strings.EqualFold(r.Header.Get("Access-Control-Allow-Credentials"), "true")
-					switch {
-					case acao == evil && acac:
-						emit(Finding{
-							ID: "cors-reflect-" + t.FQDN, Severity: SeverityHigh, CVSS: 7.5, CWE: "CWE-942",
-							Title: "CORS reflects arbitrary Origin with credentials", Resource: t.URL,
-							Detail:         t.FQDN + " reflects any Origin in Access-Control-Allow-Origin while also allowing credentials — any site can read authenticated responses.",
-							Evidence:       "Origin: " + evil + " → Access-Control-Allow-Origin: " + acao + "; Allow-Credentials: true",
-							Recommendation: "Never reflect Origin blindly. Allow-list exact origins and only send Allow-Credentials to trusted ones.",
-							References:     []string{"https://portswigger.net/web-security/cors"},
-						})
-					case acao == "*" && acac:
-						emit(Finding{
-							ID: "cors-wildcard-" + t.FQDN, Severity: SeverityMedium, CVSS: 5.3, CWE: "CWE-942",
-							Title: "CORS wildcard with credentials", Resource: t.URL,
-							Detail:         t.FQDN + " combines Access-Control-Allow-Origin: * with credentials (browsers block this, but it signals a misconfigured policy).",
-							Recommendation: "Use an explicit origin allow-list instead of '*' when credentials are involved.",
-						})
-					}
-				}
-			},
+			meta: Check{ID: "exposed-files", Category: "websites", Kind: KindActive, Name: "Private files", OWASP: owaspA05,
+				Description: "Secrets, backups and source code anyone could download"},
+			unit: "site", none: noSites, run: runExposedFiles,
 		},
 		{
-			meta: Check{ID: "clickjacking", Category: "client-side", Kind: KindActive, Name: "Clickjacking Protection", OWASP: owaspA05,
-				Description: "Flags pages framable due to missing X-Frame-Options and CSP frame-ancestors."},
-			run: func(ctx context.Context, in *Input, emit emitFunc, log logFunc) {
-				for _, t := range in.Targets {
-					r := in.getRoot(ctx, t)
-					if r.Err != nil {
-						continue
-					}
-					xfo := r.Header.Get("X-Frame-Options")
-					csp := strings.ToLower(r.Header.Get("Content-Security-Policy"))
-					if xfo == "" && !strings.Contains(csp, "frame-ancestors") {
-						emit(Finding{
-							ID: "clickjack-" + t.FQDN, Severity: SeverityMedium, CVSS: 4.3, CWE: "CWE-1021",
-							Title: "Page can be framed (clickjacking)", Resource: t.URL,
-							Detail:         t.FQDN + " sets neither X-Frame-Options nor a CSP frame-ancestors directive, so it can be embedded in a hostile iframe.",
-							Recommendation: "Add 'X-Frame-Options: DENY' (or SAMEORIGIN) and a CSP 'frame-ancestors' directive.",
-							References:     []string{"https://owasp.org/www-community/attacks/Clickjacking"},
-						})
-					}
-				}
-			},
+			meta: Check{ID: "directory-listing", Category: "websites", Kind: KindActive, Name: "Folder listings", OWASP: owaspA05,
+				Description: "Folders that show everything inside them"},
+			unit: "site", none: noSites, run: runDirectoryListing,
 		},
 		{
-			meta: Check{ID: "http-methods", Category: "api-security", Kind: KindActive, Name: "Dangerous HTTP Methods", OWASP: owaspA05,
-				Description: "Uses OPTIONS to detect TRACE / PUT / DELETE being advertised."},
-			run: func(ctx context.Context, in *Input, emit emitFunc, log logFunc) {
-				risky := map[string]bool{"TRACE": true, "TRACK": true, "PUT": true, "DELETE": true, "CONNECT": true}
-				for _, t := range in.Targets {
-					r := in.doReq(ctx, http.MethodOptions, t.URL, nil)
-					if r.Err != nil {
-						continue
-					}
-					allow := r.Header.Get("Allow")
-					if allow == "" {
-						continue
-					}
-					var found []string
-					for _, m := range strings.Split(allow, ",") {
-						m = strings.ToUpper(strings.TrimSpace(m))
-						if risky[m] {
-							found = append(found, m)
-						}
-					}
-					if len(found) > 0 {
-						emit(Finding{
-							ID: "methods-" + t.FQDN, Severity: SeverityLow, CVSS: 4.0, CWE: "CWE-650",
-							Title: "Risky HTTP methods enabled: " + strings.Join(found, ", "), Resource: t.URL,
-							Detail:         t.FQDN + " advertises " + strings.Join(found, ", ") + " via OPTIONS. TRACE enables cross-site tracing; PUT/DELETE may allow unintended writes.",
-							Evidence:       "Allow: " + allow,
-							Recommendation: "Disable methods the app doesn't use (e.g. limit_except in nginx) — especially TRACE.",
-						})
-					}
-				}
-			},
+			meta: Check{ID: "script-injection", Category: "websites", Kind: KindActive, Name: "Script injection", OWASP: owaspA03,
+				Description: "Text from the address that runs as code"},
+			unit: "site", none: noSites, run: runReflected,
 		},
 		{
-			meta: Check{ID: "server-banner", Category: "info-disclosure", Kind: KindActive, Name: "Version / Banner Disclosure", OWASP: owaspA05,
-				Description: "Reads Server and X-Powered-By headers for leaked software versions."},
-			run: func(ctx context.Context, in *Input, emit emitFunc, log logFunc) {
-				for _, t := range in.Targets {
-					r := in.getRoot(ctx, t)
-					if r.Err != nil {
-						continue
-					}
-					server := r.Header.Get("Server")
-					powered := r.Header.Get("X-Powered-By")
-					if hasVersionDigits(server) || powered != "" {
-						detail := t.FQDN + " leaks software details:"
-						if server != "" {
-							detail += " Server: " + server + "."
-						}
-						if powered != "" {
-							detail += " X-Powered-By: " + powered + "."
-						}
-						emit(Finding{
-							ID: "banner-" + t.FQDN, Severity: SeverityInfo, CVSS: 2.5, CWE: "CWE-200",
-							Title: "Software version disclosed in headers", Resource: t.URL,
-							Detail:         detail,
-							Evidence:       strings.TrimSpace("Server: " + server + "  X-Powered-By: " + powered),
-							Recommendation: "Suppress version banners (server_tokens off; remove X-Powered-By).",
-						})
-					}
-				}
-			},
+			meta: Check{ID: "database-errors", Category: "websites", Kind: KindActive, Name: "Database errors", OWASP: owaspA03,
+				Description: "Input that reaches the database unfiltered"},
+			unit: "site", none: noSites, run: runSQLErrors,
 		},
 		{
-			meta: Check{ID: "exposed-files", Category: "secrets-creds", Kind: KindActive, Name: "Exposed Sensitive Files", OWASP: owaspA05,
-				Description: "Probes for public .env, .git, backups and admin/debug endpoints (GET only)."},
-			run: runExposedFiles,
+			meta: Check{ID: "open-redirect", Category: "websites", Kind: KindActive, Name: "Redirects", OWASP: owaspA01,
+				Description: "Links to your site that lead elsewhere"},
+			unit: "site", none: noSites, run: runOpenRedirect,
 		},
 		{
-			meta: Check{ID: "directory-listing", Category: "info-disclosure", Kind: KindActive, Name: "Directory Listing", OWASP: owaspA05,
-				Description: "Detects autoindex 'Index of /' pages that leak file structure."},
-			run: func(ctx context.Context, in *Input, emit emitFunc, log logFunc) {
-				paths := []string{"/", "/uploads/", "/files/", "/backup/", "/static/", "/assets/"}
-				for _, t := range in.Targets {
-					for _, p := range paths {
-						r := in.doReq(ctx, http.MethodGet, strings.TrimRight(t.URL, "/")+p, nil)
-						if r.Err != nil || r.Status != 200 {
-							continue
-						}
-						if strings.Contains(r.Body, "<title>Index of /") || strings.Contains(r.Body, "Directory listing for") {
-							emit(Finding{
-								ID: "dirlist-" + t.FQDN + p, Severity: SeverityMedium, CVSS: 5.3, CWE: "CWE-548",
-								Title: "Directory listing enabled at " + p, Resource: t.URL + p,
-								Detail:         "The server returns an auto-generated file index at " + p + ", exposing the directory's contents.",
-								Recommendation: "Disable autoindex (nginx: 'autoindex off;') and serve an explicit index file.",
-							})
-						}
-					}
-				}
-			},
+			meta: Check{ID: "cors", Category: "websites", Kind: KindActive, Name: "Access by other sites", OWASP: owaspA05,
+				Description: "Which other sites may read yours for a signed-in visitor"},
+			unit: "site", none: noSites, run: runCORS,
 		},
 		{
-			meta: Check{ID: "reflected-input", Category: "client-side", Kind: KindActive, Name: "Reflected Input (potential XSS)", OWASP: owaspA03,
-				Description: "Sends a unique benign marker in a query parameter and checks for unescaped reflection."},
-			run: func(ctx context.Context, in *Input, emit emitFunc, log logFunc) {
-				for _, t := range in.Targets {
-					m := marker()
-					probe := t.URL + "/?q=" + m + "&search=" + m
-					r := in.doReq(ctx, http.MethodGet, probe, nil)
-					if r.Err != nil {
-						continue
-					}
-					if strings.Contains(r.Body, m) {
-						ct := r.Header.Get("Content-Type")
-						sev := SeverityLow
-						if strings.Contains(ct, "text/html") {
-							sev = SeverityMedium
-						}
-						emit(Finding{
-							ID: "reflect-" + t.FQDN, Severity: sev, CVSS: 4.7, CWE: "CWE-79",
-							Title: "Query parameter reflected in the response", Resource: probe,
-							Detail:         "A unique marker sent in a query string was reflected back in an HTML response. This is a potential reflected-XSS sink — it needs manual confirmation of the output context and encoding.",
-							Evidence:       "reflected marker: " + m + " (Content-Type: " + ct + ")",
-							Recommendation: "Context-encode all user input on output and apply a strict CSP. Confirm whether the reflection is exploitable.",
-							References:     []string{"https://owasp.org/www-community/attacks/xss/"},
-						})
-					}
-				}
-			},
+			meta: Check{ID: "cookies", Category: "websites", Kind: KindActive, Name: "Cookies", OWASP: owaspA05,
+				Description: "Login cookies that could be stolen"},
+			unit: "site", none: noSites, run: runCookies,
 		},
 		{
-			meta: Check{ID: "sql-error", Category: "injection", Kind: KindActive, Name: "SQL Error Signature (potential SQLi)", OWASP: owaspA03,
-				Description: "Appends a single quote to a parameter and looks for database error strings."},
-			run: func(ctx context.Context, in *Input, emit emitFunc, log logFunc) {
-				for _, t := range in.Targets {
-					probe := t.URL + "/?id=1%27" // a single quote, non-destructive
-					r := in.doReq(ctx, http.MethodGet, probe, nil)
-					if r.Err != nil {
-						continue
-					}
-					if sig := sqlErrorSignature(r.Body); sig != "" {
-						emit(Finding{
-							ID: "sqlerr-" + t.FQDN, Severity: SeverityMedium, CVSS: 6.5, CWE: "CWE-89",
-							Title: "Database error triggered by a quote (potential SQL injection)", Resource: probe,
-							Detail:         "Adding a single quote to a parameter produced a database error message (" + sig + "). This is a strong indicator of unsanitised SQL — it requires manual confirmation.",
-							Evidence:       "signature: " + sig,
-							Recommendation: "Use parameterised queries / prepared statements and never build SQL by string concatenation. Validate exploitability manually.",
-							References:     []string{"https://owasp.org/Top10/A03_2021-Injection/"},
-						})
-					}
-				}
-			},
+			meta: Check{ID: "headers", Category: "websites", Kind: KindActive, Name: "Browser protections", OWASP: owaspA05,
+				Description: "Safety settings a site gives to the browser"},
+			unit: "site", none: noSites, run: runHeaders,
 		},
 		{
-			meta: Check{ID: "open-redirect", Category: "server-side", Kind: KindActive, Name: "Open Redirect", OWASP: owaspA01,
-				Description: "Checks common redirect parameters for redirection to an external host."},
-			run: func(ctx context.Context, in *Input, emit emitFunc, log logFunc) {
-				const dest = "https://example.com/"
-				params := []string{"next", "url", "redirect", "return", "returnUrl", "r"}
-				for _, t := range in.Targets {
-					for _, p := range params {
-						probe := t.URL + "/?" + p + "=" + url.QueryEscape(dest)
-						r := in.doReq(ctx, http.MethodGet, probe, nil)
-						if r.Err != nil {
-							continue
-						}
-						// The safe client follows the redirect (example.com is
-						// public); if we land on example.com the redirect is open.
-						if hostOf(r.FinalURL) == "example.com" {
-							emit(Finding{
-								ID: "openredir-" + t.FQDN + "-" + p, Severity: SeverityMedium, CVSS: 6.1, CWE: "CWE-601",
-								Title: "Open redirect via '" + p + "' parameter", Resource: probe,
-								Detail:         t.FQDN + " redirects to an attacker-controlled external URL supplied in the '" + p + "' parameter. This aids phishing and can chain into SSRF/OAuth theft.",
-								Evidence:       "final URL: " + r.FinalURL,
-								Recommendation: "Only redirect to allow-listed relative paths; reject absolute external URLs.",
-								References:     []string{"https://owasp.org/www-community/attacks/Open_redirect"},
-							})
-							break
-						}
-					}
-				}
-			},
+			meta: Check{ID: "banners", Category: "websites", Kind: KindActive, Name: "Version numbers", OWASP: owaspA05,
+				Description: "Software versions shown to everyone"},
+			unit: "site", none: noSites, run: runBanners,
 		},
 	}
 }
 
-// runExposedFiles probes a curated set of sensitive paths, first fingerprinting
-// the server's soft-404 behaviour so we don't flag SPA catch-all 200s.
-func runExposedFiles(ctx context.Context, in *Input, emit emitFunc, log logFunc) {
-	type probe struct {
-		path, label, sev, detail string
+func certProblem(err error) string {
+	var invalid x509.CertificateInvalidError
+	var host x509.HostnameError
+	var unknown x509.UnknownAuthorityError
+	var verify *tls.CertificateVerificationError
+	switch {
+	case errors.As(err, &invalid) && invalid.Reason == x509.Expired:
+		return "expired"
+	case errors.As(err, &host):
+		return "made for another name"
+	case errors.As(err, &unknown):
+		return "not from a trusted issuer"
+	case errors.As(err, &invalid), errors.As(err, &verify):
+		return "not valid"
 	}
-	probes := []probe{
-		{"/.env", "environment file", SeverityCritical, "A .env file typically holds secrets, DB passwords and API keys."},
-		{"/.git/config", "Git repository", SeverityHigh, "An exposed .git directory can leak your full source history."},
-		{"/.git/HEAD", "Git repository", SeverityHigh, "An exposed .git directory can leak your full source history."},
-		{"/.svn/entries", "SVN metadata", SeverityMedium, "Exposed version-control metadata can leak source and structure."},
-		{"/.aws/credentials", "AWS credentials", SeverityCritical, "Cloud credentials grant direct access to your AWS account."},
-		{"/.htpasswd", "htpasswd file", SeverityHigh, "Contains hashed HTTP basic-auth credentials."},
-		{"/config.php.bak", "config backup", SeverityHigh, "Backup config files often expose credentials in plaintext."},
-		{"/docker-compose.yml", "compose file", SeverityMedium, "May reveal service topology and embedded secrets."},
-		{"/wp-config.php.bak", "WordPress config backup", SeverityCritical, "A WordPress config backup exposes database credentials."},
-		{"/phpinfo.php", "phpinfo", SeverityMedium, "phpinfo() dumps environment, paths and module details."},
-		{"/server-status", "Apache status", SeverityMedium, "mod_status exposes live request and client information."},
-		{"/actuator/env", "Spring actuator", SeverityHigh, "Spring Boot actuator endpoints can leak env vars and secrets."},
-		{"/.DS_Store", "macOS metadata", SeverityLow, "A .DS_Store file leaks directory/file names."},
-		{"/backup.zip", "backup archive", SeverityHigh, "A public backup archive can expose source and data."},
-		{"/.well-known/security.txt", "security.txt", SeverityInfo, "Present (good practice) — no action required beyond keeping it current."},
-	}
-
-	for _, t := range in.Targets {
-		base := strings.TrimRight(t.URL, "/")
-		// Fingerprint the not-found behaviour with a random path.
-		fp := in.doReq(ctx, http.MethodGet, base+"/"+marker()+"-notfound", nil)
-		soft404 := fp.Err == nil && fp.Status == 200
-		fpLen := 0
-		if fp.Err == nil {
-			fpLen = len(fp.Body)
-		}
-		log(LogInfo, fmt.Sprintf("%s probing %d sensitive paths (soft-404=%v)", hostOf(t.URL), len(probes), soft404))
-
-		for _, pr := range probes {
-			r := in.doReq(ctx, http.MethodGet, base+pr.path, nil)
-			if r.Err != nil || r.Status != 200 || len(r.Body) == 0 {
-				continue
-			}
-			// Skip if the server 200s everything with the same page.
-			if soft404 && abs(len(r.Body)-fpLen) < 32 {
-				continue
-			}
-			if pr.sev == SeverityInfo { // security.txt: positive signal, log only
-				log(LogSuccess, t.FQDN+" publishes security.txt")
-				continue
-			}
-			emit(Finding{
-				ID: "exposed-" + t.FQDN + pr.path, Severity: pr.sev, CVSS: severityCVSS(pr.sev), CWE: "CWE-538",
-				Title: "Exposed " + pr.label + " at " + pr.path, Resource: base + pr.path,
-				Detail:         pr.detail + " It responded 200 at " + pr.path + ".",
-				Evidence:       fmt.Sprintf("GET %s → 200 (%d bytes)", base+pr.path, len(r.Body)),
-				Recommendation: "Block this path at the reverse proxy and remove the file from the web root.",
-				References:     []string{"https://owasp.org/Top10/A05_2021-Security_Misconfiguration/"},
-			})
-		}
-	}
+	return ""
 }
 
-func abs(n int) int {
-	if n < 0 {
-		return -n
+func runCertificates(ctx context.Context, in *Input, emit emitFunc, log logFunc) int {
+	type result struct {
+		seen      bool
+		bad, soon string
+	}
+	res := make([]result, len(in.Targets))
+	parallel(len(in.Targets), func(i int) {
+		t := in.Targets[i]
+		if !t.TLS {
+			return
+		}
+		f := in.front(ctx, t)
+		if f.Err != nil {
+			if why := certProblem(f.Err); why != "" {
+				res[i] = result{seen: true, bad: t.FQDN + " · " + why}
+			}
+			return
+		}
+		if f.TLS == nil || len(f.TLS.PeerCertificates) == 0 || hostname(f.FinalURL) != strings.ToLower(t.FQDN) {
+			res[i].seen = f.TLS != nil
+			return
+		}
+		res[i].seen = true
+		if days := int(time.Until(f.TLS.PeerCertificates[0].NotAfter).Hours() / 24); days < renewBy {
+			res[i].soon = fmt.Sprintf("%s · %d days", t.FQDN, days)
+		}
+	})
+	n := 0
+	var bad, soon []string
+	for _, r := range res {
+		if r.seen {
+			n++
+		}
+		if r.bad != "" {
+			bad = append(bad, r.bad)
+		}
+		if r.soon != "" {
+			soon = append(soon, r.soon)
+		}
+	}
+	if len(bad) > 0 {
+		log(LogError, strings.Join(bad, ", "))
+		emit(Finding{
+			ID: "certificates-bad", Severity: SeverityHigh, CWE: "CWE-295", Certain: true,
+			Title: "Browsers refuse the certificate", Affected: bad,
+			Detail:         "Visitors see a full-page warning instead of the site.",
+			Recommendation: "Get a new certificate that covers this exact name, then reload the proxy.",
+			Fix:            renewFix,
+		})
+	}
+	if len(soon) > 0 {
+		emit(Finding{
+			ID: "certificates-soon", Severity: SeverityMedium, CWE: "CWE-298", Certain: true,
+			Title: "A certificate is about to run out", Affected: soon,
+			Detail:         "Automatic renewal happens around 30 days before the end, so it seems to have stopped.",
+			Recommendation: "Try a renewal and read what it says.",
+			Fix:            renewFix,
+		})
 	}
 	return n
 }
 
-// hasVersionDigits reports whether a Server header looks like it leaks a version.
-func hasVersionDigits(s string) bool {
-	for _, r := range s {
-		if r >= '0' && r <= '9' {
-			return true
+func runHTTPS(ctx context.Context, in *Input, emit emitFunc, log logFunc) int {
+	plain := make([]string, len(in.Targets))
+	none := make([]string, len(in.Targets))
+	seen := make([]bool, len(in.Targets))
+	parallel(len(in.Targets), func(i int) {
+		t := in.Targets[i]
+		r := in.doReq(ctx, http.MethodGet, "http://"+t.FQDN+"/", nil)
+		if r.Err != nil {
+			// Nothing listens on port 80, or it leads to HTTPS that fails on its
+			// own: neither serves the site in the clear.
+			seen[i] = in.front(ctx, t).Err == nil
+			return
+		}
+		seen[i] = true
+		if strings.HasPrefix(r.FinalURL, "https://") || r.Status >= 400 {
+			return
+		}
+		if s := in.doReq(ctx, http.MethodGet, "https://"+t.FQDN+"/", nil); s.Err != nil {
+			none[i] = t.FQDN
+		} else {
+			plain[i] = t.FQDN
+		}
+	})
+	n := 0
+	for _, s := range seen {
+		if s {
+			n++
 		}
 	}
-	return false
+	const why = "Anyone on the same network can read and change what is sent, passwords and cookies included."
+	if list := compact(none); len(list) > 0 {
+		emit(Finding{
+			ID: "https-missing", Severity: SeverityHigh, CWE: "CWE-319", Certain: true,
+			Title: "Sites without HTTPS", Affected: list, Detail: why,
+			Recommendation: "Get a free certificate. Certbot also sets up the redirect.",
+			Fix:            &Fix{Where: "On the server", Shell: true, Code: "sudo certbot --nginx -d " + list[0], Check: "curl -I https://" + list[0]},
+		})
+	}
+	if list := compact(plain); len(list) > 0 {
+		log(LogWarn, "no redirect to HTTPS on "+strings.Join(list, ", "))
+		emit(Finding{
+			ID: "https-redirect", Severity: SeverityMedium, CWE: "CWE-319", Certain: true,
+			Title: "Sites also answer without encryption", Affected: list, Detail: why,
+			Recommendation: "Send every plain HTTP visitor to the HTTPS address.",
+			Fix: &Fix{Where: "nginx", Code: "server {\n  listen 80;\n  server_name " + strings.Join(list, " ") + ";\n  return 301 https://$host$request_uri;\n}",
+				Check: "curl -I http://" + list[0]},
+		})
+	}
+	return n
+}
+
+func compact(list []string) []string {
+	var out []string
+	for _, s := range list {
+		if s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func runTLSVersions(ctx context.Context, in *Input, emit emitFunc, _ logFunc) int {
+	if in.dial == nil {
+		return 0
+	}
+	n := 0
+	_, old := eachSite(ctx, in, func(host string, t Target, f *httpResult) []string {
+		if f.TLS == nil {
+			return nil
+		}
+		in.mu.Lock()
+		n++
+		in.mu.Unlock()
+		conn, err := in.dial(ctx, "tcp", net.JoinHostPort(host, "443"))
+		if err != nil {
+			return nil
+		}
+		defer conn.Close()
+		_ = conn.SetDeadline(time.Now().Add(perReqTimeout))
+		// Only the handshake: nothing is sent, so the certificate, which has its
+		// own check, does not matter here.
+		c := tls.Client(conn, &tls.Config{ServerName: host, MinVersion: tls.VersionTLS10, MaxVersion: tls.VersionTLS11, InsecureSkipVerify: true}) //nolint:gosec
+		if c.HandshakeContext(ctx) != nil {
+			return nil
+		}
+		return []string{host}
+	})
+	if len(old) > 0 {
+		emit(Finding{
+			ID: "tls-old", Severity: SeverityLow, CWE: "CWE-326", Certain: true,
+			Title: "Outdated TLS is still accepted", Affected: old,
+			Detail:         "TLS 1.0 and 1.1 have known weaknesses, and no current browser uses them.",
+			Recommendation: "Allow only TLS 1.2 and 1.3.",
+			Fix:            &Fix{Where: "nginx, in http { }", Code: "ssl_protocols TLSv1.2 TLSv1.3;", Check: "openssl s_client -tls1_1 -connect " + old[0] + ":443"},
+		})
+	}
+	return n
+}
+
+// privateFile is a path that must not be public, with proof that the answer is
+// really that file. Many sites answer 200 to any address.
+type privateFile struct {
+	path, what string
+	secret     bool // holds credentials
+	is         *regexp.Regexp
+}
+
+var privateFiles = []privateFile{
+	{"/.env", "settings with passwords", true, regexp.MustCompile(`(?m)^(export )?[A-Z][A-Z0-9_]+\s*=`)},
+	{"/.env.local", "settings with passwords", true, regexp.MustCompile(`(?m)^(export )?[A-Z][A-Z0-9_]+\s*=`)},
+	{"/.env.production", "settings with passwords", true, regexp.MustCompile(`(?m)^(export )?[A-Z][A-Z0-9_]+\s*=`)},
+	{"/.aws/credentials", "AWS keys", true, regexp.MustCompile(`(?i)aws_access_key_id\s*=`)},
+	{"/.htpasswd", "password hashes", true, regexp.MustCompile(`(?m)^[^\s:<>]+:(\$|\{SHA\}|[./0-9A-Za-z]{13}$)`)},
+	{"/wp-config.php.bak", "WordPress settings", true, regexp.MustCompile(`DB_PASSWORD`)},
+	{"/config.php.bak", "a settings backup", true, regexp.MustCompile(`<\?php`)},
+	{"/actuator/env", "the app's settings", true, regexp.MustCompile(`"propertySources"`)},
+	{"/dump.sql", "a database backup", true, regexp.MustCompile(`(?i)(-- (MySQL|MariaDB|PostgreSQL) (database )?dump|CREATE TABLE|INSERT INTO)`)},
+	{"/backup.zip", "a backup", true, regexp.MustCompile(`^PK\x03\x04`)},
+	{"/.git/config", "the source code", true, regexp.MustCompile(`(?m)^\[core\]`)},
+	{"/.svn/wc.db", "the source code", true, regexp.MustCompile(`^SQLite format 3`)},
+	{"/docker-compose.yml", "the server's setup", false, regexp.MustCompile(`(?m)^services:`)},
+	{"/phpinfo.php", "PHP details", false, regexp.MustCompile(`<title>.*phpinfo\(\)|PHP Version`)},
+	{"/server-status", "who is visiting", false, regexp.MustCompile(`Apache Server Status`)},
+	{"/.DS_Store", "file names", false, regexp.MustCompile(`^\x00\x00\x00\x01Bud1`)},
+}
+
+func runExposedFiles(ctx context.Context, in *Input, emit emitFunc, log logFunc) int {
+	type hit struct {
+		at     string
+		secret bool
+	}
+	n, hits := eachSite(ctx, in, func(host string, t Target, _ *httpResult) []hit {
+		var out []hit
+		for _, f := range privateFiles {
+			r := in.doReq(ctx, http.MethodGet, t.URL+f.path, nil)
+			if r.Err != nil || r.Status != 200 || hostname(r.FinalURL) != hostname(t.URL) || !f.is.MatchString(r.Body) {
+				continue
+			}
+			// A real settings file is not a web page that happens to match.
+			if r.html() && f.secret {
+				continue
+			}
+			out = append(out, hit{host + f.path + " · " + f.what, f.secret})
+		}
+		return out
+	})
+	var secret, other []string
+	for _, h := range hits {
+		log(LogError, h.at)
+		if h.secret {
+			secret = append(secret, h.at)
+		} else {
+			other = append(other, h.at)
+		}
+	}
+	fix := &Fix{Where: "nginx, in server { }", Code: "location ~ /\\.(?!well-known) { deny all; }\nlocation ~* \\.(bak|sql|zip|ya?ml)$ { deny all; }"}
+	if len(secret) > 0 {
+		emit(Finding{
+			ID: "files-secret", Severity: SeverityCritical, CWE: "CWE-538", Certain: true,
+			Title: "Anyone can download private files", Affected: secret,
+			Detail:         "Pulse just did, without signing in. Bots try these addresses on every site, so assume it has been read.",
+			Recommendation: "Block it, move it out of the web folder, then change every password and key that was in it.",
+			Fix:            fix,
+			References:     []string{"https://owasp.org/Top10/A05_2021-Security_Misconfiguration/"},
+		})
+	}
+	if len(other) > 0 {
+		emit(Finding{
+			ID: "files-internal", Severity: SeverityMedium, CWE: "CWE-538", Certain: true,
+			Title: "Internal pages are public", Affected: other,
+			Detail:         "They tell an attacker how the server is built.",
+			Recommendation: "Block these addresses or remove the files.",
+			Fix:            fix,
+		})
+	}
+	return n
+}
+
+func runDirectoryListing(ctx context.Context, in *Input, emit emitFunc, _ logFunc) int {
+	paths := []string{"/", "/uploads/", "/files/", "/backup/", "/static/", "/assets/", "/images/"}
+	n, hits := eachSite(ctx, in, func(host string, t Target, _ *httpResult) []string {
+		var out []string
+		for _, p := range paths {
+			r := in.doReq(ctx, http.MethodGet, t.URL+p, nil)
+			if r.Err == nil && r.Status == 200 && (strings.Contains(r.Body, "<title>Index of /") || strings.Contains(r.Body, "<title>Directory listing for")) {
+				out = append(out, host+p)
+			}
+		}
+		return out
+	})
+	if len(hits) > 0 {
+		emit(Finding{
+			ID: "folders", Severity: SeverityMedium, CWE: "CWE-548", Certain: true,
+			Title: "Folders show everything inside them", Affected: hits,
+			Detail:         "Visitors can browse the files, including ones no page links to.",
+			Recommendation: "Switch the listing off, unless this is a download folder you mean to share.",
+			Fix:            &Fix{Where: "nginx, in server { }", Code: "autoindex off;"},
+		})
+	}
+	return n
+}
+
+func runReflected(ctx context.Context, in *Input, emit emitFunc, _ logFunc) int {
+	n, hits := eachSite(ctx, in, func(host string, t Target, _ *httpResult) []string {
+		// A made-up tag. Seeing the text again is normal; seeing it as a tag,
+		// with its brackets intact, is not.
+		m := marker()
+		tag := "<" + m + ">"
+		q := url.QueryEscape(tag)
+		r := in.doReq(ctx, http.MethodGet, t.URL+"/?q="+q+"&s="+q+"&search="+q, nil)
+		if r.Err != nil || !r.html() || !strings.Contains(r.Body, tag) {
+			return nil
+		}
+		return []string{host}
+	})
+	if len(hits) > 0 {
+		emit(Finding{
+			ID: "script-injection", Severity: SeverityHigh, CWE: "CWE-79",
+			Title: "A link could run code on your site", Affected: hits,
+			Detail:         "Text from the address ends up in the page as HTML. An attacker can use that to act as whoever clicks their link.",
+			Evidence:       "GET /?q=<pulse…> came back with the tag intact",
+			Recommendation: "Find where the page prints the search text and escape it. Most template engines do so unless told not to, so look for v-html, |safe, innerHTML or raw.",
+			References:     []string{"https://owasp.org/www-community/attacks/xss/"},
+		})
+	}
+	return n
+}
+
+func runSQLErrors(ctx context.Context, in *Input, emit emitFunc, _ logFunc) int {
+	n, hits := eachSite(ctx, in, func(host string, t Target, _ *httpResult) []string {
+		r := in.doReq(ctx, http.MethodGet, t.URL+"/?id=1%27", nil) // a single quote, non-destructive
+		if r.Err != nil {
+			return nil
+		}
+		sig := sqlErrorSignature(r.Body)
+		if sig == "" {
+			return nil
+		}
+		// A page that always shows this text, such as an article about SQL.
+		if c := in.doReq(ctx, http.MethodGet, t.URL+"/?id=1", nil); c.Err != nil || sqlErrorSignature(c.Body) != "" {
+			return nil
+		}
+		return []string{host + " · " + sig}
+	})
+	if len(hits) > 0 {
+		emit(Finding{
+			ID: "database-errors", Severity: SeverityHigh, CWE: "CWE-89",
+			Title: "Visitors may be able to query the database", Affected: hits,
+			Detail:         "One quote in the address made the database complain, so the input seems to reach it unfiltered.",
+			Evidence:       "GET /?id=1' shows a database error, /?id=1 does not",
+			Recommendation: "Pass values as parameters instead of building the query from text, and hide error details from visitors.",
+			References:     []string{"https://cheatsheetseries.owasp.org/cheatsheets/Query_Parameterization_Cheat_Sheet.html"},
+		})
+	}
+	return n
+}
+
+func runOpenRedirect(ctx context.Context, in *Input, emit emitFunc, _ logFunc) int {
+	const dest = "https://example.com/"
+	params := []string{"next", "url", "redirect", "return", "returnUrl", "r"}
+	n, hits := eachSite(ctx, in, func(host string, t Target, _ *httpResult) []string {
+		q := url.Values{}
+		for _, p := range params {
+			q.Set(p, dest)
+		}
+		if r := in.doReq(ctx, http.MethodGet, t.URL+"/?"+q.Encode(), nil); r.Err != nil || hostname(r.FinalURL) != "example.com" {
+			return nil
+		}
+		for _, p := range params {
+			if r := in.doReq(ctx, http.MethodGet, t.URL+"/?"+p+"="+url.QueryEscape(dest), nil); r.Err == nil && hostname(r.FinalURL) == "example.com" {
+				return []string{host + "/?" + p + "="}
+			}
+		}
+		return []string{host}
+	})
+	if len(hits) > 0 {
+		emit(Finding{
+			ID: "open-redirect", Severity: SeverityMedium, CWE: "CWE-601", Certain: true,
+			Title: "Your links can lead anywhere", Affected: hits,
+			Detail:         "A link that starts with your domain can send people to a fake login page.",
+			Recommendation: "Accept only addresses on your own site, for example ones that start with a single slash.",
+		})
+	}
+	return n
+}
+
+func runCORS(ctx context.Context, in *Input, emit emitFunc, _ logFunc) int {
+	const evil = "https://pulse-scanner.example"
+	n, hits := eachSite(ctx, in, func(host string, t Target, _ *httpResult) []string {
+		r := in.doReq(ctx, http.MethodGet, t.URL+"/", map[string]string{"Origin": evil})
+		// "*" with credentials is refused by every browser, so it is harmless.
+		if r.Err == nil && r.Header.Get("Access-Control-Allow-Origin") == evil && strings.EqualFold(r.Header.Get("Access-Control-Allow-Credentials"), "true") {
+			return []string{host}
+		}
+		return nil
+	})
+	if len(hits) > 0 {
+		emit(Finding{
+			ID: "cors", Severity: SeverityHigh, CWE: "CWE-942", Certain: true,
+			Title: "Any website can read yours as the visitor", Affected: hits,
+			Detail:         "While someone is signed in, another site they open can read their data here.",
+			Evidence:       "Origin: " + evil + " was allowed, with credentials",
+			Recommendation: "List the exact sites that may do this, instead of repeating whatever asks.",
+			References:     []string{"https://portswigger.net/web-security/cors"},
+		})
+	}
+	return n
+}
+
+var loginCookie = regexp.MustCompile(`(?i)(sess|\bsid\b|_sid|auth|token|jwt|login|remember)`)
+var publicCookie = regexp.MustCompile(`(?i)(csrf|xsrf)`)
+
+func runCookies(ctx context.Context, in *Input, emit emitFunc, _ logFunc) int {
+	n, hits := eachSite(ctx, in, func(host string, t Target, f *httpResult) []string {
+		var out []string
+		for _, c := range f.Cookies {
+			// Cookies for a language or a theme are harmless, and a CSRF token
+			// has to be readable by the page.
+			if !loginCookie.MatchString(c.Name) || publicCookie.MatchString(c.Name) {
+				continue
+			}
+			var lack []string
+			if !c.Secure {
+				lack = append(lack, "Secure")
+			}
+			if !c.HttpOnly {
+				lack = append(lack, "HttpOnly")
+			}
+			if len(lack) > 0 {
+				out = append(out, host+" · "+c.Name+" without "+strings.Join(lack, " and "))
+			}
+		}
+		return out
+	})
+	if len(hits) > 0 {
+		emit(Finding{
+			ID: "cookies", Severity: SeverityMedium, CWE: "CWE-1004", Certain: true,
+			Title: "Login cookies are easy to steal", Affected: hits,
+			Detail:         "Without Secure they also travel over plain HTTP. Without HttpOnly any script on the page can read them.",
+			Recommendation: "Set both where the app creates the cookie.",
+			Fix:            &Fix{Where: "The cookie should look like this", Code: "Set-Cookie: session=…; Secure; HttpOnly; SameSite=Lax; Path=/"},
+			References:     []string{"https://owasp.org/www-community/controls/SecureCookieAttribute"},
+		})
+	}
+	return n
+}
+
+// protections are the headers that are safe to add to nearly any site.
+var protections = []struct{ header, label, value string }{
+	{"Strict-Transport-Security", "HSTS", "max-age=31536000"},
+	{"X-Content-Type-Options", "nosniff", "nosniff"},
+	{"X-Frame-Options", "framing", "SAMEORIGIN"},
+}
+
+func runHeaders(ctx context.Context, in *Input, emit emitFunc, _ logFunc) int {
+	type hit struct {
+		host      string
+		lack      []string
+		login     bool
+		noPolicy  bool
+		isWebPage bool
+	}
+	n, hits := eachSite(ctx, in, func(host string, t Target, f *httpResult) []hit {
+		csp := strings.ToLower(f.Header.Get("Content-Security-Policy"))
+		h := hit{host: host, isWebPage: f.html() && f.Status < 400}
+		for _, p := range protections {
+			switch {
+			case f.Header.Get(p.header) != "":
+			case p.label == "HSTS" && !t.TLS: // means nothing without HTTPS
+			case p.label == "framing" && (!h.isWebPage || strings.Contains(csp, "frame-ancestors")):
+			default:
+				h.lack = append(h.lack, p.label)
+			}
+		}
+		h.login = h.isWebPage && strings.Contains(strings.ToLower(f.Body), `type="password"`)
+		h.noPolicy = h.isWebPage && csp == ""
+		return []hit{h}
+	})
+	var some, login, policy []string
+	missing := map[string]bool{}
+	for _, h := range hits {
+		if h.noPolicy {
+			policy = append(policy, h.host)
+		}
+		if len(h.lack) == 0 {
+			continue
+		}
+		some = append(some, h.host+" · "+strings.Join(h.lack, ", "))
+		for _, l := range h.lack {
+			missing[l] = true
+			if l == "framing" && h.login {
+				login = append(login, h.host)
+			}
+		}
+	}
+	if len(login) > 0 {
+		emit(Finding{
+			ID: "login-framed", Severity: SeverityMedium, CWE: "CWE-1021", Certain: true,
+			Title: "Your login page can be put inside another site", Affected: login,
+			Detail:         "A fake page can lay itself over yours and catch what people click or type.",
+			Recommendation: "Allow only your own site to show it in a frame.",
+			Fix:            headerFix(in, map[string]bool{"framing": true}, login[0]),
+			References:     []string{"https://owasp.org/www-community/attacks/Clickjacking"},
+		})
+	}
+	if len(some) > 0 {
+		emit(Finding{
+			ID: "headers", Severity: SeverityLow, CWE: "CWE-693", Certain: true,
+			Title: plural(len(some), "site does", "sites do") + " not use all browser protections", Affected: some,
+			Detail:         "These tell the browser to insist on HTTPS, not to guess file types, and not to show the site inside others.",
+			Recommendation: "Add them once for all sites. If you embed one of your sites elsewhere, leave the framing line out for that one.",
+			Fix:            headerFix(in, missing, strings.SplitN(some[0], " ", 2)[0]),
+			References:     []string{"https://owasp.org/www-project-secure-headers/"},
+		})
+	}
+	if len(policy) > 0 {
+		emit(Finding{
+			ID: "content-policy", Severity: SeverityInfo, CWE: "CWE-693", Certain: true,
+			Title: "No list of allowed scripts", Affected: policy,
+			Detail:         "A content security policy limits the damage when someone manages to slip a script into a page.",
+			Recommendation: "Start in report-only mode. It blocks nothing and shows in the browser console what a real one would.",
+			Fix: headerSnippet(in, []string{"Content-Security-Policy-Report-Only"},
+				[]string{"default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'self'"}, policy[0]),
+			References: []string{"https://developer.mozilla.org/docs/Web/HTTP/CSP"},
+		})
+	}
+	return n
+}
+
+func headerFix(in *Input, missing map[string]bool, host string) *Fix {
+	var names, values []string
+	for _, p := range protections {
+		if missing[p.label] {
+			names, values = append(names, p.header), append(values, p.value)
+		}
+	}
+	return headerSnippet(in, names, values, host)
+}
+
+// headerSnippet writes headers the way this server's own proxy wants them.
+func headerSnippet(in *Input, names, values []string, host string) *Fix {
+	check := "curl -sI https://" + host
+	var lines []string
+	if len(in.resourcesOfType("caddy_site")) > 0 && len(in.resourcesOfType("nginx_vhost")) == 0 {
+		for i, n := range names {
+			lines = append(lines, "  "+n+" \""+values[i]+"\"")
+		}
+		return &Fix{Where: "Caddyfile, in the site's block", Code: "header {\n" + strings.Join(lines, "\n") + "\n}", Check: check}
+	}
+	if len(in.resourcesOfType("apache_vhost")) > 0 && len(in.resourcesOfType("nginx_vhost")) == 0 {
+		for i, n := range names {
+			lines = append(lines, "Header always set "+n+" \""+values[i]+"\"")
+		}
+		return &Fix{Where: "Apache, in the VirtualHost", Code: strings.Join(lines, "\n"), Check: check}
+	}
+	for i, n := range names {
+		lines = append(lines, "add_header "+n+" \""+values[i]+"\" always;")
+	}
+	return &Fix{Where: "nginx, in server { }", Code: strings.Join(lines, "\n"), Check: check}
+}
+
+var hasVersion = regexp.MustCompile(`\d+\.\d+`)
+
+func runBanners(ctx context.Context, in *Input, emit emitFunc, _ logFunc) int {
+	type hit struct {
+		at      string
+		powered bool
+	}
+	n, hits := eachSite(ctx, in, func(host string, _ Target, f *httpResult) []hit {
+		var says []string
+		powered := false
+		if s := f.Header.Get("Server"); hasVersion.MatchString(s) {
+			says = append(says, s)
+		}
+		if s := f.Header.Get("X-Powered-By"); hasVersion.MatchString(s) {
+			says, powered = append(says, s), true
+		}
+		if len(says) == 0 {
+			return nil
+		}
+		return []hit{{host + " · " + strings.Join(says, ", "), powered}}
+	})
+	if len(hits) > 0 {
+		var at []string
+		code := "server_tokens off;"
+		for _, h := range hits {
+			at = append(at, h.at)
+			if h.powered && !strings.Contains(code, "X-Powered-By") {
+				code += "\nproxy_hide_header X-Powered-By;"
+			}
+		}
+		sort.Strings(at)
+		emit(Finding{
+			ID: "banners", Severity: SeverityInfo, CWE: "CWE-200", Certain: true,
+			Title: "Software versions are visible to everyone", Affected: at,
+			Detail:         "It saves an attacker the guessing when a flaw in that version becomes known. Keeping it updated matters more than hiding it.",
+			Recommendation: "Hide the number.",
+			Fix:            &Fix{Where: "nginx, in http { }", Code: code, Check: "curl -sI https://" + strings.SplitN(at[0], " ", 2)[0] + " | grep -i server"},
+		})
+	}
+	return n
 }
 
 // sqlErrorSignature returns a matched DB error string, or "" if none.
 func sqlErrorSignature(body string) string {
 	sigs := []string{
-		"SQL syntax", "mysql_fetch", "MySQLSyntaxErrorException", "You have an error in your SQL syntax",
-		"ORA-01756", "ORA-00933", "PostgreSQL query failed", "pg_query", "SQLite3::SQLException",
-		"sqlite3.OperationalError", "Unclosed quotation mark", "Microsoft OLE DB Provider for SQL Server",
-		"SQLServer JDBC Driver", "System.Data.SqlClient", "Npgsql.",
+		"You have an error in your SQL syntax", "MySQLSyntaxErrorException", "mysql_fetch", "ORA-01756", "ORA-00933",
+		"PostgreSQL query failed", "unterminated quoted string at or near", "SQLite3::SQLException", "sqlite3.OperationalError",
+		"Unclosed quotation mark", "Microsoft OLE DB Provider for SQL Server", "SQLServer JDBC Driver", "System.Data.SqlClient", "Npgsql.",
 	}
 	for _, s := range sigs {
 		if strings.Contains(body, s) {
@@ -522,21 +841,4 @@ func sqlErrorSignature(body string) string {
 		}
 	}
 	return ""
-}
-
-// severityCVSS maps a severity label to a representative CVSS base score for
-// findings whose score depends on which path matched.
-func severityCVSS(sev string) float64 {
-	switch sev {
-	case SeverityCritical:
-		return 9.1
-	case SeverityHigh:
-		return 7.5
-	case SeverityMedium:
-		return 5.3
-	case SeverityLow:
-		return 3.1
-	default:
-		return 0
-	}
 }

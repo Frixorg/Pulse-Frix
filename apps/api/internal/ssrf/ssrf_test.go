@@ -14,7 +14,7 @@ func TestIPAllowedBlocksInternal(t *testing.T) {
 		"0.0.0.0",
 		"fc00::1", "fe80::1",
 		"100.64.0.1",
-		"::ffff:127.0.0.1",     // IPv4-mapped loopback must still be blocked
+		"::ffff:127.0.0.1",       // IPv4-mapped loopback must still be blocked
 		"::ffff:169.254.169.254", // IPv4-mapped metadata must still be blocked
 	}
 	for _, s := range blocked {

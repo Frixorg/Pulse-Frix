@@ -1,69 +1,14 @@
 package scanner
 
-// Categories is the OWASP-aligned grouping the security page renders. Order is
+// Categories is the grouping the security page renders, by what is at stake. Order is
 // meaningful — it's the display order.
 func Categories() []Category {
 	return []Category{
-		{
-			ID:          "access-control",
-			Name:        "Broken Access Control",
-			Description: "IDOR, privilege escalation and authorization bypass — exposed admin surfaces and unauthenticated management endpoints.",
-			Icon:        "lock-open",
-		},
-		{
-			ID:          "injection",
-			Name:        "Injection",
-			Description: "SQL / NoSQL / OS-command / template injection — input that reaches an interpreter unsanitised.",
-			Icon:        "syringe",
-		},
-		{
-			ID:          "server-side",
-			Name:        "Server-Side Vulnerabilities",
-			Description: "SSRF, XXE, insecure deserialization and RCE — the server acting on attacker-controlled data.",
-			Icon:        "server",
-		},
-		{
-			ID:          "client-side",
-			Name:        "Client-Side Attacks",
-			Description: "XSS, CSRF, clickjacking and prototype pollution — attacks that execute in your users' browsers.",
-			Icon:        "browser",
-		},
-		{
-			ID:          "auth-session",
-			Name:        "Authentication & Session",
-			Description: "JWT weaknesses, session fixation and cookie handling — how identity is proven and kept.",
-			Icon:        "key",
-		},
-		{
-			ID:          "crypto-transport",
-			Name:        "Cryptography & Transport",
-			Description: "TLS validity, protocol/cipher strength, HSTS and HTTPS enforcement — data protected in transit.",
-			Icon:        "shield",
-		},
-		{
-			ID:          "infra-config",
-			Name:        "Infrastructure & Configuration",
-			Description: "Exposed services, container privileges, resource limits and SSH hardening — the host's attack surface.",
-			Icon:        "cog",
-		},
-		{
-			ID:          "secrets-creds",
-			Name:        "Secrets & Credentials",
-			Description: "Blank/default passwords, shared keys and exposed secret files (.env, .git) — credentials at rest.",
-			Icon:        "vault",
-		},
-		{
-			ID:          "info-disclosure",
-			Name:        "Information Disclosure",
-			Description: "Version banners, verbose errors and directory listing — details that help an attacker target you.",
-			Icon:        "eye",
-		},
-		{
-			ID:          "api-security",
-			Name:        "API Security",
-			Description: "CORS posture, dangerous HTTP methods, missing headers and rate limiting — the API perimeter.",
-			Icon:        "plug",
-		},
+		{ID: "access", Name: "Logins", Description: "SSH, keys and passwords", Icon: "key"},
+		{ID: "network", Name: "Open doors", Description: "Ports and databases the internet can reach", Icon: "door"},
+		{ID: "containers", Name: "Containers", Description: "What a container could do to the server", Icon: "box"},
+		{ID: "encryption", Name: "Encryption", Description: "Certificates and HTTPS", Icon: "lock"},
+		{ID: "websites", Name: "Websites", Description: "What your sites give away or let in", Icon: "globe"},
 	}
 }
 

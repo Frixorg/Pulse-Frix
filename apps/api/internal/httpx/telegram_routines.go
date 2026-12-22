@@ -68,23 +68,6 @@ func (t *telegramService) takeInvite(code string) *operatorInvite {
 	return inv
 }
 
-func (t *telegramService) publishCommands(ctx context.Context) {
-	for ctx.Err() == nil {
-		err := t.client.SetPrivateCommands(ctx, []telegram.Command{
-			{Command: "routines", Description: "Run a routine on one of your servers"},
-			{Command: "status", Description: "Latest numbers from your servers"},
-		})
-		var te *telegram.Error
-		if err == nil || errors.As(err, &te) {
-			return // done, or refused: a bad token is reported elsewhere
-		}
-		select {
-		case <-ctx.Done():
-		case <-time.After(time.Minute):
-		}
-	}
-}
-
 // operators returns the Pulse accounts this Telegram user may run routines for
 // right now.
 func (t *telegramService) operators(telegramID int64) []model.TelegramOperator {
@@ -114,8 +97,10 @@ func (t *telegramService) onOperatorMessage(ctx context.Context, m *telegram.Mes
 		inv := t.takeInvite(arg)
 		if inv == nil || !t.s.mayRun(inv.OrgID, inv.UserID) {
 			if t.mayHint(m.Chat.ID) {
-				t.say(ctx, m.Chat.ID, "That link has expired or was already used. Get a new one in Pulse, under <b>Routines</b>."+
-					t.s.dashboardLink("Open routines", "/app/routines"))
+				t.sayScreen(ctx, m.Chat.ID, screen{
+					text: "⌛ <b>That link no longer works</b>\nIt has expired or was already used.",
+					rows: t.s.linkRow("🔑 Get a new one", "/app/routines", telegram.Primary),
+				})
 			}
 			return true
 		}
@@ -132,22 +117,19 @@ func (t *telegramService) onOperatorMessage(ctx context.Context, m *telegram.Mes
 			return true
 		}
 		t.s.audit.Record(inv.OrgID, inv.Actor, "telegram.operator.link", "success", "", map[string]any{"telegram_id": m.From.ID, "name": name})
-		t.say(ctx, m.Chat.ID, "✅ <b>Linked to "+html.EscapeString(inv.Actor)+"</b>\n\nYou can now run routines from here. Send /routines any time.")
+		t.say(ctx, m.Chat.ID, "✅ <b>Linked to "+html.EscapeString(inv.Actor)+"</b>\nYou can run your routines from here now.")
 		t.sendMenu(ctx, m.From.ID)
 		return true
 	}
-	// "/start" alone is what opening the bot from a menu sends.
-	menu := command == "/ROUTINES" || command == "/RUN" || (command == "/START" && arg == "")
-	if !menu {
+	if command != "/ROUTINES" && command != "/RUN" {
 		return false
 	}
 	if len(t.operators(m.From.ID)) == 0 {
-		if command == "/START" {
-			return false
-		}
 		if t.mayHint(m.Chat.ID) {
-			t.say(ctx, m.Chat.ID, "To run routines from here, link your Telegram first: open Pulse, go to <b>Routines</b> and choose <b>Use from Telegram</b>."+
-				t.s.dashboardLink("Open routines", "/app/routines"))
+			t.sayScreen(ctx, m.Chat.ID, screen{
+				text: "⚡ <b>Run routines from here</b>\nIn Pulse, open <b>Routines</b> and choose <b>Use from Telegram</b>. That tells me who you are.",
+				rows: t.s.linkRow("🔗 Link my Telegram", "/app/routines", telegram.Primary),
+			})
 		}
 		return true
 	}
@@ -205,28 +187,33 @@ func (t *telegramService) serversScreen(ops []model.TelegramOperator) screen {
 	servers := t.botServers(ops)
 	switch len(servers) {
 	case 0:
-		return screen{text: "<b>No routines yet</b>\nCreate one in Pulse and leave <b>Allow from Telegram</b> on. It shows up here." +
-			t.s.dashboardLink("Open routines", "/app/routines")}
+		return screen{
+			text: "⚡ <b>No routines yet</b>\nCreate one in Pulse and leave <b>Allow from Telegram</b> on. It shows up here.",
+			rows: append(t.s.linkRow("➕ Create a routine", "/app/routines", telegram.Primary), menuRow()),
+		}
 	case 1:
 		return t.routinesScreen(servers[0], false)
 	}
-	sc := screen{text: "🖥 <b>Which server?</b>"}
+	sc := screen{text: "⚡ <b>Routines</b>\nOn which server?"}
 	for i, b := range servers {
 		if i == 40 {
 			break
 		}
 		sc.rows = append(sc.rows, []telegram.Button{button(fmt.Sprintf("%s · %d", serverLabel(b.srv), len(b.routines)), "rt:s:"+b.srv.ID)})
 	}
+	sc.rows = append(sc.rows, menuRow())
 	return sc
 }
 
 func (t *telegramService) routinesScreen(b botServer, back bool) screen {
-	sc := screen{text: "🖥 <b>" + html.EscapeString(serverLabel(b.srv)) + "</b>\nWhat should I run?"}
+	sc := screen{text: "⚡ <b>" + html.EscapeString(serverLabel(b.srv)) + "</b>\nWhat should I run?"}
 	for _, r := range b.routines {
 		sc.rows = append(sc.rows, []telegram.Button{button("⚡ "+r.Name, "rt:r:"+r.ID)})
 	}
 	if back {
 		sc.rows = append(sc.rows, []telegram.Button{button("‹ Servers", "rt:home")})
+	} else {
+		sc.rows = append(sc.rows, menuRow())
 	}
 	return sc
 }
@@ -243,7 +230,7 @@ func (t *telegramService) confirmScreen(r *model.Routine, now time.Time) screen 
 	}
 	b.WriteString("\n\nRun it now?")
 	return screen{text: b.String(), rows: [][]telegram.Button{
-		{button("▶️ Run now", "rt:go:"+r.ID+":"+strconv.FormatInt(now.Unix(), 36))},
+		{{Text: "▶️ Run now", Style: telegram.Success, Data: "rt:go:" + r.ID + ":" + strconv.FormatInt(now.Unix(), 36)}},
 		{button("‹ Back", "rt:s:"+r.ServerID)},
 	}}
 }
@@ -266,11 +253,7 @@ func (t *telegramService) onRoutineButton(ctx context.Context, c *telegram.Callb
 		note = "Your Pulse account can't run routines any more."
 		return
 	}
-	show := func(sc screen) {
-		if err := t.client.Edit(ctx, c.Message.Chat.ID, c.Message.ID, sc.text, sc.rows); err != nil {
-			t.s.logger.Warn("telegram: could not update the menu", "error", err)
-		}
-	}
+	show := func(sc screen) { t.redraw(ctx, c, sc) }
 	parts := strings.Split(strings.TrimPrefix(c.Data, "rt:"), ":")
 	arg := ""
 	if len(parts) > 1 {
@@ -374,7 +357,7 @@ func (t *telegramService) followRun(ctx context.Context, l *liveRun, over <-chan
 		return
 	}
 	server := t.serverName(first.OrgID, first.ServerID)
-	stop := [][]telegram.Button{{button("⏹ Stop", "rt:stop:"+first.ID)}}
+	stop := [][]telegram.Button{{{Text: "⏹ Stop", Style: telegram.Danger, Data: "rt:stop:" + first.ID}}}
 	last, gone := "", false
 	for frame := 0; ; frame++ {
 		run := l.snapshot()
@@ -442,9 +425,10 @@ func (t *telegramService) reportRun(ctx context.Context, run *model.RoutineRun, 
 	if run.Status == model.RunFailed || run.Status == model.RunLost {
 		again = "🔁 Try again"
 	}
-	rows := [][]telegram.Button{{button(again, "rt:r:"+run.RoutineID), button("All routines", "rt:home")}}
+	rows := [][]telegram.Button{{button(again, "rt:r:"+run.RoutineID), button("‹ Routines", "rt:home")}}
+	rows = append(t.s.linkRow("📄 Full log", "/app/routines?run="+run.ID, ""), rows...)
 	try(func() error {
-		_, err := t.client.Send(ctx, run.ChatID, resultMessage(run, server)+t.s.dashboardLink("Full log", "/app/routines?run="+run.ID), rows)
+		_, err := t.client.Send(ctx, run.ChatID, resultMessage(run, server), rows)
 		return err
 	})
 }

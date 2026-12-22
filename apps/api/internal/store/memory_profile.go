@@ -60,6 +60,32 @@ func (m *Memory) ListSessionsForUser(orgID, userID string) ([]model.Session, err
 	return out, nil
 }
 
+func (m *Memory) GetPreferences(userID string) (Preferences, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := Preferences{}
+	for k, v := range m.prefs[userID] {
+		out[k] = v
+	}
+	return out, nil
+}
+
+func (m *Memory) PatchPreferences(userID string, change Preferences) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.prefs[userID] == nil {
+		m.prefs[userID] = Preferences{}
+	}
+	for k, v := range change {
+		if string(v) == "null" {
+			delete(m.prefs[userID], k)
+		} else {
+			m.prefs[userID][k] = v
+		}
+	}
+	return nil
+}
+
 // --- telegram ---
 // Links are held as JSON so callers always get their own copy (the link
 // contains a map) and the round trip matches the PostgreSQL adapter.
@@ -133,4 +159,17 @@ func (m *Memory) ListTelegramLinks() ([]model.TelegramLink, error) {
 		out = append(out, *l)
 	}
 	return out, nil
+}
+
+func (m *Memory) GetState(key string) (string, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.state[key], nil
+}
+
+func (m *Memory) SetState(key, value string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.state[key] = value
+	return nil
 }

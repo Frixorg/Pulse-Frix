@@ -32,6 +32,9 @@ type MetricSample struct {
 // than the widest dashboard range (30d) so that range is always complete.
 const HistoryRetention = 35 * 24 * time.Hour
 
+// Preferences are a person's dashboard settings by name, as raw JSON.
+type Preferences map[string]json.RawMessage
+
 // LogLine is one stored container log line.
 type LogLine struct {
 	TS      time.Time
@@ -78,6 +81,14 @@ type Store interface {
 	UpdateUserName(orgID, userID, name string) error
 	// ListIdentities returns the external sign-in methods linked to a user.
 	ListIdentities(orgID, userID string) ([]model.Identity, error)
+
+	// GetState reads a small fact about the installation, "" when unset.
+	GetState(key string) (string, error)
+	SetState(key, value string) error
+	// GetPreferences returns a user's dashboard preferences, never nil.
+	GetPreferences(userID string) (Preferences, error)
+	// PatchPreferences merges changes in; a null value removes its key.
+	PatchPreferences(userID string, change Preferences) error
 
 	CreateSession(s *model.Session) error
 	// ListSessionsForUser returns a user's unexpired sessions, newest first.

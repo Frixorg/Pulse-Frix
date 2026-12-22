@@ -149,13 +149,13 @@ func (s *Server) handleTelegramSend(w http.ResponseWriter, r *http.Request) {
 		Fail(w, r, http.StatusNotFound, CodeNotFound, "no Telegram chat is connected")
 		return
 	}
-	text := "👋 <b>Test message from Pulse</b>\nThis chat will receive your alerts." +
-		s.dashboardLink("Open alerts", "/app/alerts")
+	text := "👋 <b>It works</b>\nThis is a test. Your alerts will arrive here."
+	rows := s.linkRow("Open Pulse", "/app/alerts", "")
 	if req.Kind == "status" {
 		_ = s.evaluateAlerts(p.OrgID)
-		text = s.statusMessage(p.OrgID, time.Now().UTC())
+		text, rows = s.statusMessage(p.OrgID, time.Now().UTC()), s.telegram.statusRows(l.ChatType == "private")
 	}
-	if err := s.telegram.send(r.Context(), l, text); err != nil {
+	if err := s.telegram.send(r.Context(), l, text, rows); err != nil {
 		Fail(w, r, http.StatusBadGateway, CodeConfig, telegramErrorText(err))
 		return
 	}

@@ -64,7 +64,8 @@ func (DatabaseDetector) Detect(context.Context) ([]model.Resource, error) {
 	listeners := ListeningPortsWithOwners()
 	byPort := map[int]Listener{}
 	for _, l := range listeners {
-		if l.Protocol == "tcp" {
+		// One port can be open on several addresses. The widest one counts.
+		if prev, ok := byPort[l.Port]; l.Protocol == "tcp" && (!ok || prev.Exposure() != "public") {
 			byPort[l.Port] = l
 		}
 	}

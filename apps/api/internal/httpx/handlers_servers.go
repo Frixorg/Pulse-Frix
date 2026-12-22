@@ -56,15 +56,15 @@ type serverSummary struct {
 }
 
 type summaryCount struct {
-	ServicesHealthy    int `json:"services_healthy"`
-	ServicesDegraded   int `json:"services_degraded"`
-	ServicesDown       int `json:"services_down"`
-	ContainersRunning  int `json:"containers_running"`
+	ServicesHealthy     int `json:"services_healthy"`
+	ServicesDegraded    int `json:"services_degraded"`
+	ServicesDown        int `json:"services_down"`
+	ContainersRunning   int `json:"containers_running"`
 	ContainersUnhealthy int `json:"containers_unhealthy"`
-	DomainsOnline      int `json:"domains_online"`
-	DomainsSSLExpiring int `json:"domains_ssl_expiring"`
-	AlertsCritical     int `json:"alerts_critical"`
-	AlertsWarning      int `json:"alerts_warning"`
+	DomainsOnline       int `json:"domains_online"`
+	DomainsSSLExpiring  int `json:"domains_ssl_expiring"`
+	AlertsCritical      int `json:"alerts_critical"`
+	AlertsWarning       int `json:"alerts_warning"`
 }
 
 func (s *Server) handleServerSummary(w http.ResponseWriter, r *http.Request) {
@@ -143,7 +143,7 @@ func (s *Server) handleServerSummary(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Alert counts come from the live evaluator (in-memory firing set).
-	s.evaluateAlerts(p.OrgID)
+	_ = s.evaluateAlerts(p.OrgID)
 	for _, ai := range s.firingInstances(p.OrgID) {
 		if ai.ServerID != srv.ServerID {
 			continue

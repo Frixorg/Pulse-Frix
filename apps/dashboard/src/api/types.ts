@@ -6,6 +6,9 @@ export type Role = "owner" | "admin" | "viewer";
 
 export interface SessionInfo {
   email: string;
+  name: string;
+  /** Same-origin path of the provider's profile photo; "" when there is none. */
+  avatar_url: string;
   role: Role;
   permissions: string[];
   /**
@@ -15,6 +18,34 @@ export interface SessionInfo {
    * accounts and is hidden rather than shown broken.
    */
   has_password: boolean;
+}
+
+export interface Profile {
+  name: string;
+  email: string;
+  created_at: string;
+  /** External sign-in methods linked to the account. */
+  identities: { provider: string; created_at: string }[];
+}
+
+export interface AccountSession {
+  id: string;
+  current: boolean;
+  /** Absent for sessions that predate this being recorded. */
+  created_at?: string;
+  expires_at: string;
+  user_agent: string;
+  ip: string;
+}
+
+export interface AuditEntry {
+  id: string;
+  actor: string;
+  action: string;
+  result: string;
+  ip?: string;
+  metadata?: Record<string, unknown>;
+  ts: string;
 }
 
 /** First-boot provisioning state reported by GET /setup/status. */
@@ -309,6 +340,40 @@ export interface AlertInstance {
   resolved_at?: string;
   root_cause?: string;
   affected?: string[];
+}
+
+export interface TelegramSettings {
+  alerts_enabled: boolean;
+  min_severity: Severity;
+  notify_recovery: boolean;
+  /** 0 = off, otherwise 1, 6, 12 or 24. */
+  status_every_hours: number;
+  /** Minutes after midnight UTC that anchor the report schedule. */
+  status_minute_utc: number;
+}
+
+export interface TelegramState {
+  /** False when the deployment has no bot token. */
+  configured: boolean;
+  bot_username?: string;
+  bot_error?: string;
+  chat: {
+    title: string;
+    type: string;
+    handle?: string;
+    connected_at: string;
+    last_sent_at?: string;
+    last_error?: string;
+    settings: TelegramSettings;
+  } | null;
+  pending: {
+    code: string;
+    expires_at: string;
+    error?: string;
+    channel_url: string;
+    group_url: string;
+    direct_url: string;
+  } | null;
 }
 
 export interface EventItem {

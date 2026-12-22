@@ -60,8 +60,9 @@ type Store interface {
 	GetMembership(orgID, userID string) (*model.Membership, error)
 
 	// UpsertOIDCUser finds the user for (provider, subject) or, on first login,
-	// creates a new tenant (org + owner user). Email may be empty.
-	UpsertOIDCUser(provider, subject, email, name string) (*model.User, *model.Membership, error)
+	// creates a new tenant (org + owner user). Email may be empty. The name fills
+	// a blank one; a non-empty avatarURL always replaces the stored photo.
+	UpsertOIDCUser(provider, subject, email, name, avatarURL string) (*model.User, *model.Membership, error)
 
 	// CountUsers reports how many accounts exist across the whole control
 	// plane. It is deliberately NOT org-scoped: it answers exactly one
@@ -74,7 +75,13 @@ type Store interface {
 	UpdateUserEmail(orgID, userID, email string) error
 	UpdateUserPassword(orgID, userID, passwordHash string) error
 
+	UpdateUserName(orgID, userID, name string) error
+	// ListIdentities returns the external sign-in methods linked to a user.
+	ListIdentities(orgID, userID string) ([]model.Identity, error)
+
 	CreateSession(s *model.Session) error
+	// ListSessionsForUser returns a user's unexpired sessions, newest first.
+	ListSessionsForUser(orgID, userID string) ([]model.Session, error)
 	GetSession(id string) (*model.Session, error)
 	DeleteSession(id string) error
 	// DeleteSessionsForUser revokes every session a user holds. Called on
@@ -127,6 +134,19 @@ type Store interface {
 	DeleteAlert(orgID, id string) error
 	ListAlertInstances(orgID string) ([]model.AlertInstance, error)
 	UpsertAlertInstance(i *model.AlertInstance) error
+
+	// --- telegram ---
+	GetTelegramLink(orgID string) (*model.TelegramLink, error)
+	// SaveTelegramLink connects a chat, replacing any previous one.
+	SaveTelegramLink(l *model.TelegramLink) error
+	// UpdateTelegramLink atomically applies fn to the stored link, so the
+	// notifier and the settings form cannot overwrite each other. The change is
+	// discarded when fn returns false.
+	UpdateTelegramLink(orgID string, fn func(*model.TelegramLink) bool) error
+	DeleteTelegramLink(orgID string) error
+	// ListTelegramLinks spans every organisation. It exists only for the
+	// background notifier and must never back a request handler.
+	ListTelegramLinks() ([]model.TelegramLink, error)
 
 	AppendEvent(e *model.Event) error
 	ListEvents(orgID string, limit int) ([]model.Event, error)

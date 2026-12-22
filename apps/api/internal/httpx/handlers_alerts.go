@@ -98,7 +98,7 @@ func (s *Server) handleDeleteAlert(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleAlertInstances(w http.ResponseWriter, r *http.Request) {
 	p := s.principal(r)
 	// Evaluate rules against the latest data, then return what's firing now.
-	s.evaluateAlerts(p.OrgID)
+	_ = s.evaluateAlerts(p.OrgID)
 	insts := s.firingInstances(p.OrgID)
 	if insts == nil {
 		insts = []model.AlertInstance{}

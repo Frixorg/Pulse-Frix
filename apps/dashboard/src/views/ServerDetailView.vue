@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, watch, onMounted } from "vue";
 import { api } from "@/api/client";
-import type { ServerSummary, Topology, MetricSeries } from "@/api/types";
+import type { ServerSummary, Topology, MetricSeries, Resource } from "@/api/types";
 import PageHeader from "@/components/PageHeader.vue";
 import StatCard from "@/components/cards/StatCard.vue";
 import MetricChart from "@/components/charts/MetricChart.vue";
@@ -16,6 +16,7 @@ const RANGES = ["1h", "6h", "24h", "7d", "30d"];
 
 const summary = ref<ServerSummary | null>(null);
 const topology = ref<Topology | null>(null);
+const services = ref<Resource[]>([]);
 const cpu = ref<MetricSeries[]>([]);
 const net = ref<MetricSeries[]>([]);
 const range = ref("6h");
@@ -49,11 +50,13 @@ async function refresh() {
   if (pageLoading.value) return;
   pageLoading.value = true;
   try {
-    const [s, t] = await Promise.all([
+    const [s, t, svc] = await Promise.all([
       api.summary(props.id),
       api.topology(props.id).catch(() => ({ nodes: [], edges: [] })),
+      api.services(props.id).catch(() => ({ data: [] as Resource[] })),
     ]);
     summary.value = s;
+    services.value = svc.data ?? [];
     topology.value = t;
     await loadCharts();
     lastUpdated.value = Date.now();
@@ -126,7 +129,7 @@ watch(range, loadCharts);
       />
     </div>
 
-    <TopologyGraph :topology="topology" />
+    <TopologyGraph :topology="topology" :resources="services" :loading="pageLoading" />
   </div>
 </template>
 

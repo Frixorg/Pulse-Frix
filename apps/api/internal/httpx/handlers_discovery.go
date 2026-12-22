@@ -135,35 +135,87 @@ func (s *Server) handleDatabases(w http.ResponseWriter, r *http.Request) {
 		Fail(w, r, http.StatusNotFound, CodeNotFound, "no databases discovered yet")
 		return
 	}
+	JSON(w, http.StatusOK, Page{Data: s.databases(snap)})
+}
+
+// databases lists every database in a snapshot, each exactly once.
+func (s *Server) databases(snap *agentSnapshot) []agentResource {
 	out := s.resourcesOfType(snap, "database")
-	seen := map[string]bool{}
-	for _, d := range out {
-		seen[strings.ToLower(d.Name)] = true
-	}
 	// Also derive databases from Docker container images — this covers
 	// containerised engines on any (or no published) port, which the
 	// host-port detector alone misses.
 	for _, c := range s.resourcesOfType(snap, "docker_container") {
 		image, _ := c.Attributes["image"].(string)
 		engine := dbEngineFromImage(image)
-		if engine == "" || seen[strings.ToLower(c.Name)] {
+		if engine == "" {
 			continue
 		}
-		seen[strings.ToLower(c.Name)] = true
-		attrs := map[string]any{"engine": engine, "image": image, "container": c.Name, "exposure": "container"}
-		if len(c.Ports) > 0 {
-			attrs["port"] = c.Ports[0].Host
+		attrs := map[string]any{"engine": engine, "image": image, "container": c.Name, "workload": "container"}
+		for _, k := range []string{"cpu_percent", "memory_bytes", "memory_limit", "net_rx_bytes",
+			"net_tx_bytes", "compose_project", "blank_password", "weak_credentials"} {
+			if v, ok := c.Attributes[k]; ok {
+				attrs[k] = v
+			}
 		}
+		if v, ok := c.Attributes["status"]; ok {
+			attrs["container_status"] = v
+		}
+		// A container that publishes its port is found twice, once by port and
+		// once by image. Describe it once, with everything both sides know.
+		if i := matchDetectedDatabase(out, c, engine); i >= 0 {
+			for k, v := range attrs {
+				out[i].Attributes[k] = v
+			}
+			out[i].Name, out[i].Status, out[i].Health = c.Name, c.Status, c.Health
+			out[i].Ports, out[i].Networks, out[i].Volumes = c.Ports, c.Networks, c.Volumes
+			continue
+		}
+		attrs["exposure"] = "container"
 		out = append(out, agentResource{
 			Type: "database", ID: "dbc:" + c.Name, Name: c.Name,
 			Status: c.Status, Health: c.Health, DetectedBy: "docker",
-			Ports: c.Ports, Attributes: attrs,
+			Ports: c.Ports, Networks: c.Networks, Volumes: c.Volumes, Attributes: attrs,
 		})
 	}
 	if out == nil {
 		out = []agentResource{}
 	}
-	JSON(w, http.StatusOK, Page{Data: out})
+	return out
+}
+
+// matchDetectedDatabase finds the port-detected database that a container is,
+// by container id or by the host port it publishes. It returns -1 for none.
+func matchDetectedDatabase(dbs []agentResource, c agentResource, engine string) int {
+	short := strings.TrimPrefix(c.ID, "container:")
+	for i, d := range dbs {
+		if d.DetectedBy != "databases" || d.Attributes == nil || d.Attributes["container"] != nil {
+			continue
+		}
+		detected, _ := d.Attributes["engine"].(string)
+		if detected == "sqlite" {
+			continue // a file some process opened, not a server
+		}
+		if id, _ := d.Attributes["container_id"].(string); id != "" && short != "" {
+			if strings.HasPrefix(id, short) {
+				return i
+			}
+			continue
+		}
+		// mysql and mariadb answer on each other's ports.
+		pair := detected + "/" + engine
+		same := detected == engine || pair == "mysql/mariadb" || pair == "mariadb/mysql"
+		if !same || c.Status != "running" {
+			continue
+		}
+		for _, dp := range d.Ports {
+			for _, cp := range c.Ports {
+				if dp.Host != 0 && dp.Host == cp.Host {
+					return i
+				}
+			}
+		}
+	}
+	return -1
 }
 
 // dbEngineFromImage maps a Docker image reference to a database engine, or "".

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/frix-me/pulse/api/internal/auth"
@@ -12,44 +13,53 @@ import (
 )
 
 // newSession builds a session with a CSRF secret and expiry.
-func newSession(orgID, userID string, ttl time.Duration) *model.Session {
+func newSession(r *http.Request, orgID, userID string, ttl time.Duration) *model.Session {
+	ua := strings.ToValidUTF8(r.UserAgent(), "")
+	if len(ua) > 300 {
+		ua = strings.ToValidUTF8(ua[:300], "")
+	}
 	return &model.Session{
 		UserID:     userID,
 		OrgID:      orgID,
 		CSRFSecret: auth.NewID("csrf"),
 		ExpiresAt:  time.Now().Add(ttl).UTC(),
+		CreatedAt:  time.Now().UTC(),
+		UserAgent:  ua,
+		IP:         clientIP(r),
 	}
 }
 
 // sessionPayload is the shape returned by /auth/login and /auth/session.
 //
-// hasPassword tells the dashboard whether password management applies to this
+// has_password tells the dashboard whether password management applies to this
 // account at all. It is false for identity-provider logins, which is the normal
 // case on Pulse Cloud — those people sign in with Google or Telegram and have
 // no Pulse password, so Settings must not offer to change one.
-func sessionPayload(email string, role model.Role, hasPassword bool) map[string]any {
-	perms := rbac.Permissions(role)
+func sessionPayload(p *auth.Principal) map[string]any {
+	perms := rbac.Permissions(p.Role)
 	strs := make([]string, len(perms))
-	for i, p := range perms {
-		strs[i] = string(p)
+	for i, perm := range perms {
+		strs[i] = string(perm)
 	}
 	return map[string]any{
-		"email":        email,
-		"role":         string(role),
+		"email":        p.Email,
+		"name":         p.Name,
+		"avatar_url":   avatarPath(p.AvatarURL),
+		"role":         string(p.Role),
 		"permissions":  strs,
-		"has_password": hasPassword,
+		"has_password": p.HasPassword,
 	}
 }
 
 // issueSession creates a session and sets the session cookie. Shared by
 // password login and OIDC callbacks. The cookie carries a random secret; the
 // store keys on its hash.
-func (s *Server) issueSession(w http.ResponseWriter, orgID, userID string) error {
+func (s *Server) issueSession(w http.ResponseWriter, r *http.Request, orgID, userID string) error {
 	cookieValue, _, err := auth.GenerateToken("pss")
 	if err != nil {
 		return err
 	}
-	sess := newSession(orgID, userID, s.cfg.SessionTTL())
+	sess := newSession(r, orgID, userID, s.cfg.SessionTTL())
 	sess.ID = auth.HashToken(cookieValue)
 	if err := s.store.CreateSession(sess); err != nil {
 		return err

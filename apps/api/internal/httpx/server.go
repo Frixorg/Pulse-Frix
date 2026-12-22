@@ -1,6 +1,7 @@
 package httpx
 
 import (
+	"context"
 	"net/http"
 	"sync"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"github.com/frix-me/pulse/api/internal/scanner"
 	"github.com/frix-me/pulse/api/internal/sshx"
 	"github.com/frix-me/pulse/api/internal/store"
+	"github.com/frix-me/pulse/api/internal/telegram"
 )
 
 // Server bundles the API dependencies and builds the HTTP handler.
@@ -39,7 +41,13 @@ type Server struct {
 	// cannot both observe an empty user table.
 	setupMu sync.Mutex
 
-	alerts *alertEngine
+	telegramLimiter *Limiter
+
+	alerts   *alertEngine
+	telegram *telegramService
+
+	// fetchAvatar downloads a provider photo; replaced in tests.
+	fetchAvatar func(ctx context.Context, url string) ([]byte, string, error)
 
 	nonceOnce   sync.Once
 	nonceCacheV *nonceCache
@@ -61,7 +69,7 @@ func New(cfg *config.Config, st store.Store, logger *slog.Logger) *Server {
 		})
 	}
 
-	return &Server{
+	s := &Server{
 		cfg:           cfg,
 		store:         st,
 		logger:        logger,
@@ -76,7 +84,12 @@ func New(cfg *config.Config, st store.Store, logger *slog.Logger) *Server {
 		sshLimiter:    NewLimiter(0.2, 5),  // console dials: ~5 then 1 / 5s
 		setupLimiter:  NewLimiter(0.1, 5),  // first-boot provisioning attempts
 		alerts:        newAlertEngine(),
+		fetchAvatar:   fetchAvatar,
+
+		telegramLimiter: NewLimiter(0.2, 5), // link codes and on-demand messages
 	}
+	s.telegram = newTelegramService(s, telegram.New(cfg.TelegramAPIURL, cfg.TelegramBotToken))
+	return s
 }
 
 // Handler builds the fully-wired http.Handler with global middleware.
@@ -102,6 +115,12 @@ func (s *Server) Handler() http.Handler {
 		s.loginLimiter.Middleware()(s.requireAuth(s.handleChangeEmail)))
 	mux.Handle("POST /api/v1/account/password",
 		s.loginLimiter.Middleware()(s.requireAuth(s.handleChangePassword)))
+
+	mux.HandleFunc("GET /api/v1/account/avatar", s.requireAuth(s.handleAvatar))
+	mux.HandleFunc("GET /api/v1/account/profile", s.requireAuth(s.handleProfile))
+	mux.HandleFunc("PATCH /api/v1/account/profile", s.requireAuth(s.handleUpdateProfile))
+	mux.HandleFunc("GET /api/v1/account/sessions", s.requireAuth(s.handleListSessions))
+	mux.HandleFunc("DELETE /api/v1/account/sessions/{id}", s.requireAuth(s.handleRevokeSessions))
 
 	// OIDC (Google, Telegram, ...) — public browser redirects.
 	mux.HandleFunc("GET /api/v1/auth/providers", s.handleAuthProviders)
@@ -168,6 +187,16 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/events", s.requirePerm(rbac.EventRead, s.handleListEvents))
 	mux.HandleFunc("GET /api/v1/audit", s.requirePerm(rbac.AuditRead, s.handleListAudit))
 
+	// Telegram delivery for alerts and status reports.
+	mux.HandleFunc("GET /api/v1/integrations/telegram", s.requirePerm(rbac.AlertRead, s.handleTelegramGet))
+	mux.HandleFunc("PATCH /api/v1/integrations/telegram", s.requirePerm(rbac.AlertManage, s.handleTelegramSettings))
+	mux.HandleFunc("DELETE /api/v1/integrations/telegram", s.requirePerm(rbac.AlertManage, s.handleTelegramDisconnect))
+	mux.Handle("POST /api/v1/integrations/telegram/link",
+		s.telegramLimiter.Middleware()(s.requirePerm(rbac.AlertManage, s.handleTelegramLink)))
+	mux.HandleFunc("DELETE /api/v1/integrations/telegram/link", s.requirePerm(rbac.AlertManage, s.handleTelegramLinkCancel))
+	mux.Handle("POST /api/v1/integrations/telegram/send",
+		s.telegramLimiter.Middleware()(s.requirePerm(rbac.AlertManage, s.handleTelegramSend)))
+
 	// Global middleware chain (outermost first).
 	return Chain(mux,
 		WithRequestID,
@@ -178,6 +207,9 @@ func (s *Server) Handler() http.Handler {
 		Authenticate(s.store),
 	)
 }
+
+// RunBackground runs work that is not tied to a request until ctx is cancelled.
+func (s *Server) RunBackground(ctx context.Context) { s.telegram.run(ctx) }
 
 // Shutdown releases long-lived resources (open SSH consoles).
 func (s *Server) Shutdown() { s.ssh.Shutdown() }

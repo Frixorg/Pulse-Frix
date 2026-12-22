@@ -78,6 +78,10 @@ on, so a self-hosted password account still gets them.
 |--------|------|-------|
 | POST | `/account/email` | `{current_password, email}` → updated session payload |
 | POST | `/account/password` | `{current_password, new_password}`; revokes every session the user holds and issues a fresh cookie to this browser |
+| GET / PATCH | `/account/profile` | name, email, linked sign-in methods; PATCH `{name}` → updated session payload |
+| GET | `/account/avatar` | the profile photo from the sign-in provider, served from this origin |
+| GET | `/account/sessions` | this user's active sessions |
+| DELETE | `/account/sessions/{id}` | sign one out; `others` signs out every session but this one |
 
 Passwords are hashed with PBKDF2-HMAC-SHA256 (210,000 iterations, 16-byte
 per-password salt) and must be at least 12 characters. Changes are audited as
@@ -192,6 +196,10 @@ matches (`truncated: true` when the cap was hit).
 | POST | `/alerts` | `alert.manage` |
 | PUT | `/alerts/{id}` | `alert.manage` |
 | GET | `/alerts/instances` | `alert.read` (firing/resolved, dedup, correlation) |
+| GET | `/integrations/telegram` | `alert.read` (connection, settings, pending link) |
+| PATCH / DELETE | `/integrations/telegram` | `alert.manage` (settings / disconnect) |
+| POST / DELETE | `/integrations/telegram/link` | `alert.manage` (start / cancel linking a chat) |
+| POST | `/integrations/telegram/send` | `alert.manage` (`{"kind":"test"}` or `{"kind":"status"}`) |
 | GET | `/events` | `event.read` |
 
 ### Integrations & settings — `/api/v1/integrations`, `/api/v1/settings`

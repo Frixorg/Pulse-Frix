@@ -444,7 +444,7 @@ async function createTerminal() {
 
   // Keystrokes go to the remote shell verbatim, as bytes.
   term.onData((data) => {
-    transport?.sendBytes(encoder.encode(data));
+    transport?.sendBytes(encoder.encode(ctrlArmed.value ? withCtrl(data) : data));
   });
   // Tell the remote PTY whenever the window changes, so full-screen programs
   // (vim, htop, less) redraw at the right size.
@@ -497,10 +497,26 @@ const KEYS: { label: string; title: string; seq?: string; arrow?: string }[] = [
   { label: "↓", title: "Next command", arrow: "B" },
   { label: "←", title: "Left", arrow: "D" },
   { label: "→", title: "Right", arrow: "C" },
+  { label: "/", title: "Slash", seq: "/" },
+  { label: "-", title: "Dash", seq: "-" },
+  { label: "|", title: "Pipe", seq: "|" },
+  { label: "~", title: "Tilde", seq: "~" },
+  { label: "Home", title: "Start of line", arrow: "H" },
+  { label: "End", title: "End of line", arrow: "F" },
+  { label: "PgUp", title: "Page up", seq: "\x1b[5~" },
+  { label: "PgDn", title: "Page down", seq: "\x1b[6~" },
 ];
+
+// Ctrl on the key bar applies to the next character typed, like a sticky key.
+const ctrlArmed = ref(false);
+function withCtrl(data: string): string {
+  ctrlArmed.value = false;
+  const c = data.toUpperCase();
+  return /^[@-_]$/.test(c) ? String.fromCharCode(c.charCodeAt(0) & 0x1f) : data;
+}
 function sendKey(k: { seq?: string; arrow?: string }) {
   const seq = k.arrow ? (term?.modes.applicationCursorKeysMode ? "\x1bO" : "\x1b[") + k.arrow : (k.seq ?? "");
-  transport?.sendBytes(encoder.encode(seq));
+  transport?.sendBytes(encoder.encode(ctrlArmed.value ? withCtrl(seq) : seq));
 }
 
 // --- connect / disconnect ---------------------------------------------------
@@ -997,10 +1013,36 @@ function toggleFullscreen() {
 }
 
 function onKeydown(e: KeyboardEvent) {
-  if (e.key === "Escape" && fullscreen.value) {
-    fullscreen.value = false;
-    nextTick(refit);
+  if (e.key !== "Escape") return;
+  if (menu.value) {
+    menu.value = "";
+    return;
   }
+  // Inside the terminal Escape belongs to the shell (vim needs it).
+  if (fullscreen.value && !termEl.value?.contains(e.target as Node)) toggleFullscreen();
+}
+
+// Small panels under the toolbar: host key details, and the tools that do not
+// fit on a phone.
+const menu = ref<"" | "key" | "more">("");
+const toggleMenu = (m: "key" | "more") => (menu.value = menu.value === m ? "" : m);
+const tofuSeen = ref(false);
+watch(sessionId, () => {
+  tofuSeen.value = false;
+  menu.value = "";
+  ctrlArmed.value = false;
+});
+
+// iOS draws its keyboard over the page instead of resizing it. Give up that
+// strip, so the prompt and the key bar stay above the keyboard.
+const keyboard = ref(0);
+const live = computed(() => phase.value !== "idle");
+function onViewport() {
+  const vv = window.visualViewport;
+  if (!vv || vv.scale > 1.01) return; // pinch-zoomed, not a keyboard
+  const hidden = Math.round(window.innerHeight - vv.height);
+  keyboard.value = live.value && hidden > 80 ? hidden : 0;
+  if (keyboard.value) window.scrollTo(0, 0);
 }
 
 // A reloaded tab picks its shell back up instead of asking for a password.
@@ -1038,6 +1080,7 @@ onMounted(() => {
   window.addEventListener("keydown", onKeydown);
   window.addEventListener("online", resumeNow);
   document.addEventListener("visibilitychange", resumeNow);
+  window.visualViewport?.addEventListener("resize", onViewport);
 });
 
 // The view is cached, so returning to it does not remount. Re-fit the terminal
@@ -1057,6 +1100,7 @@ onBeforeUnmount(() => {
   window.removeEventListener("keydown", onKeydown);
   window.removeEventListener("online", resumeNow);
   document.removeEventListener("visibilitychange", resumeNow);
+  window.visualViewport?.removeEventListener("resize", onViewport);
   transport?.close();
   transport = null;
   if (sessionId.value && selected.value) {
@@ -1099,9 +1143,9 @@ const isViewer = computed(() => caps.value?.enabled === true && caps.value?.can_
 </script>
 
 <template>
-  <div :class="{ 'ssh-fs': fullscreen }">
+  <div :class="{ live, 'ssh-fs': fullscreen }" :style="keyboard ? { '--kb': `${keyboard}px` } : undefined">
     <PageHeader
-      v-if="!fullscreen"
+      v-if="!live"
       title="SSH"
       subtitle="A real terminal on your server. Separate from the read-only agent; credentials are never stored."
     />
@@ -1149,8 +1193,13 @@ const isViewer = computed(() => caps.value?.enabled === true && caps.value?.can_
       <!-- Connection form -->
       <div v-if="phase === 'idle'" class="card form">
         <div class="form-head">
-          <h2 class="form-title">New session</h2>
-          <span class="form-sub">on {{ selected.hostname || selected.server_id }}</span>
+          <span class="form-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 7l5 5-5 5M13 17h6" /></svg>
+          </span>
+          <div class="form-t">
+            <h2 class="form-title">Open a console</h2>
+            <code class="form-sub">ssh {{ username || "user" }}@{{ host || "host" }}{{ port && port !== 22 ? ` -p ${port}` : "" }}</code>
+          </div>
         </div>
 
         <div class="grid-3">
@@ -1257,18 +1306,11 @@ const isViewer = computed(() => caps.value?.enabled === true && caps.value?.can_
         <div v-else-if="error" class="alert">{{ error }}</div>
 
         <div class="form-actions">
-          <button class="setup-btn" :disabled="!canSetUp" @click="runSetup">
-            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
-              <path d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z" />
-              <path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1A1.7 1.7 0 0 0 9 19.4a1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" />
-            </svg>
-            {{ setupRunning ? "Setting up…" : "Set up SSH on my VPS" }}
-          </button>
           <button class="connect" :disabled="!canSubmit" @click="connect">
             <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2">
               <path d="M4 17l6-5-6-5M12 19h8" />
             </svg>
-            Connect
+            Connect to {{ host || "server" }}
           </button>
         </div>
 
@@ -1278,7 +1320,7 @@ const isViewer = computed(() => caps.value?.enabled === true && caps.value?.can_
           <button class="setup-head" @click="setupOpen = !setupOpen">
             <span class="setup-caret" :class="{ open: setupOpen }" aria-hidden="true">›</span>
             <span class="setup-title">Set up SSH on my VPS</span>
-            <span class="setup-hint">what it does, and what Pulse already sees</span>
+            <span class="setup-hint">Sign in once, then never type a password again</span>
           </button>
 
           <div v-if="setupOpen" class="setup-body">
@@ -1353,33 +1395,51 @@ const isViewer = computed(() => caps.value?.enabled === true && caps.value?.can_
       <div v-show="phase !== 'idle'" class="console" :class="{ fs: fullscreen }">
         <div class="bar">
           <span class="dot" :class="phase"></span>
-          <span class="who">{{ statusLabel }}</span>
-          <span v-if="fingerprint" class="fp" :title="`Host key ${fingerprint}`">
-            {{ firstConnection ? "new host key" : "host key ok" }} · {{ fingerprint.slice(0, 22) }}…
-          </span>
-          <span
-            v-if="phase === 'connected' && transportKind === 'http'"
-            class="fp alt"
-            title="This browser could not open a WebSocket — most often a reverse-proxy Content-Security-Policy without connect-src. The terminal is running over server-sent events instead, which works but adds a little latency. See docs/SSH_CONSOLE.md."
-          >
-            http fallback
-          </span>
+          <span class="who" :title="statusLabel">{{ statusLabel }}</span>
 
-          <div class="bar-sp"></div>
+          <div class="tools" role="toolbar" aria-label="Terminal tools">
+            <button v-if="fingerprint" type="button" class="tool" :class="{ on: menu === 'key', note: transportKind === 'http' }" title="Connection details" aria-label="Connection details" :aria-expanded="menu === 'key'" @click="toggleMenu('key')">
+              <svg viewBox="0 0 24 24"><path d="M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z" /><path d="M9 12l2 2 4-4" /></svg>
+            </button>
+            <button type="button" class="tool wide" title="Smaller text" aria-label="Smaller text" @click="setFontSize(-1)"><span>A−</span></button>
+            <button type="button" class="tool wide" title="Bigger text" aria-label="Bigger text" @click="setFontSize(1)"><span>A+</span></button>
+            <button type="button" class="tool wide" title="Clear the screen" aria-label="Clear the screen" :disabled="phase !== 'connected'" @click="clearScreen">
+              <svg viewBox="0 0 24 24"><path d="M4 20h16M6 16L15 5l5 4-8 11M9 12l5 4" /></svg>
+            </button>
+            <button type="button" class="tool" title="Paste from clipboard" aria-label="Paste from clipboard" :disabled="phase !== 'connected'" @click="pasteFromClipboard">
+              <svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="16" rx="2" /><path d="M9 5V3h6v2M9 11h6M9 15h4" /></svg>
+            </button>
+            <button type="button" class="tool narrow" :class="{ on: menu === 'more' }" title="More tools" aria-label="More tools" :aria-expanded="menu === 'more'" @click="toggleMenu('more')">
+              <svg viewBox="0 0 24 24"><path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3.5" /></svg>
+            </button>
+            <button type="button" class="tool" :title="fullscreen ? 'Leave full screen' : 'Full screen'" :aria-label="fullscreen ? 'Leave full screen' : 'Full screen'" @click="toggleFullscreen">
+              <svg viewBox="0 0 24 24"><path v-if="!fullscreen" d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" /><path v-else d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" /></svg>
+            </button>
+            <button v-if="phase === 'connected' || phase === 'reconnecting'" type="button" class="tool danger" title="Disconnect" aria-label="Disconnect" @click="disconnect">
+              <svg viewBox="0 0 24 24"><path d="M12 3v9M6.500 6.500a8 8 0 1 0 11 0" /></svg><span class="wide">Disconnect</span>
+            </button>
+            <button v-else-if="phase === 'ended'" type="button" class="tool accent" @click="newSession"><span>New session</span></button>
+          </div>
 
-          <button class="tool" title="Decrease font size" @click="setFontSize(-1)">A−</button>
-          <button class="tool" title="Increase font size" @click="setFontSize(1)">A+</button>
-          <button class="tool" title="Clear the screen" :disabled="phase !== 'connected'" @click="clearScreen">
-            Clear
-          </button>
-          <button class="tool" title="Paste from clipboard" :disabled="phase !== 'connected'" @click="pasteFromClipboard">
-            Paste
-          </button>
-          <button class="tool" :title="fullscreen ? 'Exit fullscreen (Esc)' : 'Fullscreen'" @click="toggleFullscreen">
-            {{ fullscreen ? "Exit" : "Fullscreen" }}
-          </button>
-          <button v-if="phase === 'connected' || phase === 'reconnecting'" class="tool danger" @click="disconnect">Disconnect</button>
-          <button v-else-if="phase === 'ended'" class="tool accent" @click="newSession">New session</button>
+          <div v-if="menu === 'more'" class="pop">
+            <button type="button" @click="setFontSize(1)">Bigger text</button>
+            <button type="button" @click="setFontSize(-1)">Smaller text</button>
+            <button type="button" :disabled="phase !== 'connected'" @click="clearScreen(); menu = ''">Clear screen</button>
+          </div>
+          <div v-else-if="menu === 'key'" class="pop key-pop">
+            <b>Host key {{ firstConnection ? "(first time seen)" : "matches" }}</b>
+            <code>{{ fingerprint }}</code>
+            <p>Compare it on the server with <code>ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub</code></p>
+            <p v-if="transportKind === 'http'">
+              Running over plain HTTP streaming, because this browser could not open a WebSocket. It works, with a
+              little more delay. A reverse proxy policy without <code>connect-src</code> is the usual cause.
+            </p>
+          </div>
+        </div>
+
+        <div v-if="firstConnection && !tofuSeen && phase === 'connected'" class="tofu">
+          <span>First connection to {{ host }}. Pulse saved its host key and will warn you if it ever changes.</span>
+          <button type="button" @click="tofuSeen = true">OK</button>
         </div>
 
         <div class="screen">
@@ -1393,6 +1453,7 @@ const isViewer = computed(() => caps.value?.enabled === true && caps.value?.can_
         <!-- Keys a phone keyboard lacks. pointerdown.prevent keeps focus (and
              the on-screen keyboard) in the terminal. -->
         <div v-if="phase === 'connected'" class="keybar" role="toolbar" aria-label="Terminal keys">
+          <button type="button" class="key" :class="{ on: ctrlArmed }" title="Ctrl, for the next key" :aria-pressed="ctrlArmed" @pointerdown.prevent @click="ctrlArmed = !ctrlArmed">Ctrl</button>
           <button
             v-for="k in KEYS"
             :key="k.label"
@@ -1405,31 +1466,30 @@ const isViewer = computed(() => caps.value?.enabled === true && caps.value?.can_
             {{ k.label }}
           </button>
         </div>
-
-        <div v-if="firstConnection && phase === 'connected'" class="tofu">
-          First connection to {{ host }}:{{ port }} — Pulse trusted and pinned this host key:
-          <code>{{ fingerprint }}</code>. Verify it on the server with
-          <code>ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub</code>.
-        </div>
       </div>
     </template>
   </div>
 </template>
 
 <style scoped>
-/* Fullscreen lifts the console out of the scrolling page. */
+/* While a console is open it owns the page: it fills the space exactly, so the
+   terminal's own scrollback is the only thing that scrolls. */
+.live {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  padding-bottom: var(--kb, 0px);
+}
+/* Fullscreen lifts it over the sidebar and top bar. */
 .ssh-fs {
   position: fixed;
   inset: 0;
   z-index: 70;
-  display: flex;
-  flex-direction: column;
+  height: auto;
   background: var(--pulse-bg);
-  padding: 12px;
-}
-.ssh-fs .console {
-  flex: 1;
-  min-height: 0;
+  padding-top: env(safe-area-inset-top);
+  padding-bottom: max(env(safe-area-inset-bottom), var(--kb, 0px));
 }
 
 .gate {
@@ -1461,35 +1521,6 @@ const isViewer = computed(() => caps.value?.enabled === true && caps.value?.can_
   color: var(--pulse-text-muted);
   margin: 0 0 14px;
 }
-.gate-steps {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  margin-bottom: 14px;
-}
-.gate-step {
-  display: flex;
-  gap: 10px;
-  align-items: flex-start;
-}
-.gate-n {
-  display: inline-grid;
-  place-items: center;
-  width: 22px;
-  height: 22px;
-  border-radius: 7px;
-  background: rgba(199, 245, 66, 0.14);
-  color: var(--pulse-accent);
-  border: 1px solid rgba(199, 245, 66, 0.3);
-  font-size: 12px;
-  font-weight: 700;
-  flex-shrink: 0;
-}
-.gate-st {
-  font-size: 13px;
-  font-weight: 600;
-  margin-bottom: 4px;
-}
 .gate-code {
   display: inline-block;
   font-family: var(--pulse-font-mono);
@@ -1510,18 +1541,35 @@ const isViewer = computed(() => caps.value?.enabled === true && caps.value?.can_
 }
 .form-head {
   display: flex;
-  align-items: baseline;
-  gap: 10px;
+  align-items: center;
+  gap: 14px;
+}
+.form-icon {
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  flex-shrink: 0;
+  border-radius: 14px;
+  background: var(--pulse-accent);
+  color: var(--pulse-accent-ink);
+}
+.form-t {
+  min-width: 0;
 }
 .form-title {
-  font-family: var(--pulse-font-display);
-  font-size: 16px;
+  font-size: 19px;
   font-weight: 700;
   margin: 0;
 }
 .form-sub {
-  font-size: 12px;
+  display: block;
+  margin-top: 2px;
+  font-size: 13px;
   color: var(--pulse-text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .grid-3 {
   display: grid;
@@ -1535,15 +1583,10 @@ const isViewer = computed(() => caps.value?.enabled === true && caps.value?.can_
   min-width: 0;
 }
 .lbl {
-  font-size: 11px;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
+  font-size: 12.5px;
   color: var(--pulse-text-muted);
-  font-weight: 600;
 }
 .opt {
-  text-transform: none;
-  letter-spacing: 0;
   font-weight: 400;
 }
 .input.key {
@@ -1570,9 +1613,10 @@ const isViewer = computed(() => caps.value?.enabled === true && caps.value?.can_
   border: 0;
   background: transparent;
   color: var(--pulse-text-muted);
-  padding: 6px 14px;
+  height: 36px;
+  padding: 0 16px;
   border-radius: 8px;
-  font-size: 12.5px;
+  font-size: 13px;
   font-family: var(--pulse-font-mono);
   cursor: pointer;
 }
@@ -1608,15 +1652,6 @@ const isViewer = computed(() => caps.value?.enabled === true && caps.value?.can_
   margin: 0 0 10px;
   color: var(--pulse-text);
 }
-.alert-d code,
-.tofu code {
-  font-family: var(--pulse-font-mono);
-  font-size: 11.5px;
-  background: var(--pulse-solid-2);
-  padding: 1px 5px;
-  border-radius: 5px;
-  word-break: break-all;
-}
 .fp-pair {
   display: grid;
   gap: 6px;
@@ -1644,9 +1679,7 @@ const isViewer = computed(() => caps.value?.enabled === true && caps.value?.can_
 }
 .form-actions {
   display: flex;
-  justify-content: flex-end;
   gap: 10px;
-  flex-wrap: wrap;
 }
 
 /* --- the key Pulse installed --- */
@@ -1695,28 +1728,6 @@ const isViewer = computed(() => caps.value?.enabled === true && caps.value?.can_
 }
 
 /* --- setup panel --- */
-.setup-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 9px 16px;
-  border-radius: 10px;
-  background: var(--pulse-surface-2);
-  border: 1px solid var(--pulse-border);
-  color: var(--pulse-text);
-  font-family: var(--pulse-font-mono);
-  font-weight: 700;
-  font-size: 13px;
-  cursor: pointer;
-  margin-right: auto;
-}
-.setup-btn:hover:not(:disabled) {
-  border-color: var(--pulse-accent);
-}
-.setup-btn:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
 .setup {
   border-top: 1px solid var(--pulse-border);
   margin-top: 2px;
@@ -1799,6 +1810,14 @@ const isViewer = computed(() => caps.value?.enabled === true && caps.value?.can_
   border-radius: 10px;
   background: var(--pulse-surface-2);
   border: 1px solid var(--pulse-border);
+}
+.alert-d code {
+  font-family: var(--pulse-font-mono);
+  font-size: 11.5px;
+  background: var(--pulse-solid-2);
+  padding: 1px 5px;
+  border-radius: 5px;
+  word-break: break-all;
 }
 .pre-h {
   font-size: 10.5px;
@@ -1931,9 +1950,13 @@ const isViewer = computed(() => caps.value?.enabled === true && caps.value?.can_
 .connect {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  padding: 9px 18px;
-  border-radius: 10px;
+  justify-content: center;
+  gap: 9px;
+  min-width: 0;
+  min-height: 46px;
+  padding: 8px 22px;
+  border-radius: 12px;
+  overflow-wrap: anywhere;
   border: 0;
   background: var(--pulse-accent);
   color: var(--pulse-accent-ink);
@@ -1966,39 +1989,36 @@ const isViewer = computed(() => caps.value?.enabled === true && caps.value?.can_
 
 /* --- console --- */
 .console {
+  flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
-  border-radius: 14px;
+  border-radius: 16px;
   border: 1px solid var(--pulse-border);
   background: var(--pulse-solid);
   overflow: hidden;
-  box-shadow: var(--pulse-shadow);
 }
 .console.fs {
-  height: 100%;
+  border: 0;
+  border-radius: 0;
 }
 .bar {
+  position: relative;
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 8px 10px;
+  gap: 10px;
+  padding: 7px 8px 7px 14px;
   border-bottom: 1px solid var(--pulse-border);
-  background: var(--pulse-surface-2);
-  flex-wrap: wrap;
-}
-.bar-sp {
-  flex: 1;
 }
 .dot {
-  width: 8px;
-  height: 8px;
+  width: 9px;
+  height: 9px;
   border-radius: 50%;
   background: var(--pulse-unknown);
   flex-shrink: 0;
 }
 .dot.connected {
   background: var(--pulse-healthy);
-  box-shadow: 0 0 8px var(--pulse-healthy);
 }
 .dot.connecting,
 .dot.reconnecting {
@@ -2009,97 +2029,166 @@ const isViewer = computed(() => caps.value?.enabled === true && caps.value?.can_
   background: var(--pulse-down);
 }
 .who {
-  font-family: var(--pulse-font-mono);
-  font-size: 12.5px;
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
   font-weight: 700;
-}
-.fp.alt {
-  color: var(--pulse-degraded);
-  border-color: rgba(251, 191, 36, 0.4);
-  cursor: help;
-}
-.fp {
-  font-family: var(--pulse-font-mono);
-  font-size: 10.5px;
-  color: var(--pulse-text-muted);
-  padding: 2px 8px;
-  border-radius: 999px;
-  border: 1px solid var(--pulse-border);
-  white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: 260px;
+  white-space: nowrap;
+}
+.tools {
+  display: flex;
+  gap: 4px;
 }
 .tool {
-  padding: 5px 10px;
-  border-radius: 8px;
-  border: 1px solid var(--pulse-border);
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-width: 38px;
+  height: 38px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 10px;
   background: transparent;
   color: var(--pulse-text-muted);
-  font-family: var(--pulse-font-mono);
-  font-size: 11.5px;
+  font-size: 13px;
+  font-weight: 700;
   cursor: pointer;
-  transition: all 0.14s;
+  transition: background 0.14s, color 0.14s;
 }
-.tool:hover:not(:disabled) {
+.tool svg {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.tool:hover:not(:disabled),
+.tool.on {
   color: var(--pulse-text);
-  background: var(--pulse-surface);
+  background: var(--pulse-surface-2);
 }
 .tool:disabled {
-  opacity: 0.45;
+  opacity: 0.4;
   cursor: default;
 }
+.tool.note::after {
+  content: "";
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--pulse-degraded);
+}
 .tool.danger {
-  color: #fca5a5;
-  border-color: rgba(248, 113, 113, 0.35);
+  color: var(--pulse-down);
+  background: color-mix(in srgb, var(--pulse-down) 12%, transparent);
 }
-.tool.danger:hover {
-  background: rgba(248, 113, 113, 0.12);
-  color: #fecaca;
+.tool.danger:hover:not(:disabled) {
+  color: var(--pulse-down);
+  background: color-mix(in srgb, var(--pulse-down) 22%, transparent);
 }
-.tool.accent {
+.tool.accent,
+.tool.accent:hover:not(:disabled) {
   color: var(--pulse-accent-ink);
   background: var(--pulse-accent);
-  border-color: transparent;
-  font-weight: 700;
+}
+.tool.narrow {
+  display: none;
+}
+.pop {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 8px;
+  z-index: 5;
+  min-width: 190px;
+  max-width: calc(100% - 16px);
+  padding: 6px;
+  border-radius: 14px;
+  background: var(--pulse-solid);
+  border: 1px solid var(--pulse-border);
+  box-shadow: var(--pulse-shadow);
+}
+.pop button {
+  display: block;
+  width: 100%;
+  padding: 11px 12px;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  color: var(--pulse-text);
+  font-size: 13.5px;
+  text-align: left;
+  cursor: pointer;
+}
+.pop button:hover:not(:disabled) {
+  background: var(--pulse-surface-2);
+}
+.pop button:disabled {
+  opacity: 0.45;
+}
+.key-pop {
+  width: 380px;
+  padding: 14px;
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+.key-pop > code {
+  display: block;
+  margin: 6px 0 10px;
+}
+.key-pop code {
+  overflow-wrap: anywhere;
+  color: var(--pulse-text);
+}
+.key-pop p {
+  margin: 8px 0 0;
+  color: var(--pulse-text-muted);
 }
 .screen {
   position: relative;
   flex: 1;
   min-height: 0;
-  padding: 8px 4px 8px 10px;
+  padding: 8px 2px 6px 10px;
   background: var(--pulse-bg);
-}
-/* A fixed basis, not flex-grow: in an auto-height column a growing screen
-   could collapse, and dvh tracks the mobile browser bars. */
-.console:not(.fs) .screen {
-  flex: none;
-  height: clamp(320px, calc(100vh - 300px), 820px);
-  height: clamp(320px, calc(100dvh - 300px), 820px);
+  overflow: hidden;
 }
 .keybar {
   display: flex;
-  gap: 4px;
-  padding: 6px;
+  gap: 5px;
+  padding: 7px 8px;
   border-top: 1px solid var(--pulse-border);
-  background: var(--pulse-surface-2);
   overflow-x: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+.keybar::-webkit-scrollbar {
+  display: none;
 }
 .key {
-  flex: 1 1 0;
-  min-width: 36px;
-  padding: 9px 0;
-  border-radius: 8px;
-  border: 1px solid var(--pulse-border);
-  background: var(--pulse-solid);
+  flex: 0 0 auto;
+  min-width: 44px;
+  height: 42px;
+  padding: 0 11px;
+  border-radius: 10px;
+  border: 0;
+  background: var(--pulse-surface-2);
   color: var(--pulse-text);
-  font-family: var(--pulse-font-mono);
-  font-size: 13px;
+  font-size: 14px;
   touch-action: manipulation;
   user-select: none;
   cursor: pointer;
 }
-.key:active {
+.key:active,
+.key.on {
   background: var(--pulse-accent);
   color: var(--pulse-accent-ink);
 }
@@ -2112,6 +2201,12 @@ const isViewer = computed(() => caps.value?.enabled === true && caps.value?.can_
 .xterm-host {
   width: 100%;
   height: 100%;
+}
+.xterm-host :deep(.xterm-viewport) {
+  background-color: transparent !important;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--pulse-text-muted) 45%, transparent) transparent;
+  overscroll-behavior: contain;
 }
 .screen-overlay {
   position: absolute;
@@ -2135,12 +2230,25 @@ const isViewer = computed(() => caps.value?.enabled === true && caps.value?.can_
   animation: ssh-spin 0.75s linear infinite;
 }
 .tofu {
-  padding: 9px 12px;
-  border-top: 1px solid var(--pulse-border);
-  background: rgba(199, 245, 66, 0.07);
-  font-size: 11.5px;
-  line-height: 1.6;
-  color: var(--pulse-text-muted);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 8px 8px 14px;
+  background: color-mix(in srgb, var(--pulse-accent) 10%, transparent);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.tofu span {
+  flex: 1;
+}
+.tofu button {
+  height: 32px;
+  padding: 0 13px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--pulse-surface-2);
+  color: var(--pulse-text);
+  cursor: pointer;
 }
 @keyframes ssh-spin {
   to {
@@ -2167,23 +2275,65 @@ const isViewer = computed(() => caps.value?.enabled === true && caps.value?.can_
 }
 @media (max-width: 720px) {
   .grid-3 {
-    grid-template-columns: 1fr;
+    grid-template-columns: 1fr 96px;
   }
-  .console:not(.fs) .screen {
-    height: clamp(260px, calc(100vh - 260px), 640px);
-    height: clamp(260px, calc(100dvh - 260px), 640px);
-    padding: 6px 2px 6px 6px;
+  .host-field {
+    grid-column: 1 / -1;
   }
-  .bar {
-    gap: 6px;
-    padding: 6px 8px;
+  .grid-3 .field:nth-child(2) {
+    order: 1;
   }
-  .tool {
-    padding: 4px 8px;
-    font-size: 11px;
+  .seg {
+    display: flex;
+    width: 100%;
   }
-  .fp {
-    max-width: 150px;
+  .seg-b {
+    flex: 1;
+    height: 42px;
+    padding: 0 6px;
+  }
+  .connect,
+  .setup-run {
+    width: 100%;
+    min-height: 48px;
+  }
+  .setup-body {
+    padding-left: 0;
+  }
+  .setup-head {
+    flex-wrap: wrap;
+    gap: 3px 9px;
+  }
+  .setup-hint {
+    flex-basis: 100%;
+    padding-left: 18px;
+  }
+  .wide {
+    display: none !important;
+  }
+  .tool.narrow {
+    display: inline-flex;
+  }
+  .screen {
+    padding: 6px 0 4px 6px;
+  }
+  /* Edge to edge: a phone has no room to spare for the page's margins. */
+  .live:not(.ssh-fs) {
+    --gap: 12px;
+    width: auto;
+    height: calc(100% + 2 * var(--gap) + env(safe-area-inset-bottom));
+    margin: calc(-1 * var(--gap));
+    margin-bottom: calc(-1 * var(--gap) - env(safe-area-inset-bottom));
+    padding-bottom: max(env(safe-area-inset-bottom), var(--kb, 0px));
+  }
+  .live .console {
+    border: 0;
+    border-radius: 0;
+  }
+}
+@media (min-width: 641px) and (max-width: 720px) {
+  .live:not(.ssh-fs) {
+    --gap: 16px;
   }
 }
 </style>

@@ -73,6 +73,9 @@ services:
       # Browser SSH console (docs/SSH_CONSOLE.md). On by default; set
       # PULSE_SSH_CONSOLE=false in your .env to remove the terminal.
       PULSE_SSH_CONSOLE: ${PULSE_SSH_CONSOLE:-true}
+      # Telegram alerts (docs/TELEGRAM.md): a bot token from @BotFather.
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_API_URL: ${TELEGRAM_API_URL:-}
     depends_on:
       pulse-postgres:
         condition: service_healthy

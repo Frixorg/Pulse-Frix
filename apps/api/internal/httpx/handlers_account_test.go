@@ -333,7 +333,7 @@ func TestSessionReportsWhetherTheAccountHasAPassword(t *testing.T) {
 	}
 
 	// An OIDC account — no password was ever set — says false.
-	user, mem, err := st.UpsertOIDCUser("google", "sub-123", "oidc@example.com", "OIDC User")
+	user, mem, err := st.UpsertOIDCUser("google", "sub-123", "oidc@example.com", "OIDC User", "")
 	if err != nil {
 		t.Fatal(err)
 	}

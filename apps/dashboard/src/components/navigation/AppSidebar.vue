@@ -3,6 +3,7 @@ import { computed } from "vue";
 import { RouterLink, useRouter } from "vue-router";
 import { useServersStore } from "@/stores/servers";
 import { useAuthStore } from "@/stores/auth";
+import UserAvatar from "@/components/UserAvatar.vue";
 import ThemeToggle from "@/components/ThemeToggle.vue";
 
 defineProps<{ open?: boolean }>();
@@ -14,8 +15,7 @@ const router = useRouter();
 // Navigation mirrors docs/UI_IA.md. Settings + account live in the footer.
 const nav: { name: string; label: string }[] = [
   { name: "dashboard", label: "Dashboard" },
-  { name: "services", label: "Services" },
-  { name: "containers", label: "Containers" },
+  { name: "services", label: "Containers & services" },
   { name: "runtimes", label: "Runtimes" },
   { name: "domains", label: "Domains" },
   { name: "network", label: "Network" },
@@ -39,7 +39,8 @@ const visible = computed(() =>
 
 const email = computed(() => auth.session?.email ?? "");
 const role = computed(() => auth.session?.role ?? "");
-const initial = computed(() => (email.value ? email.value[0]!.toUpperCase() : "P"));
+// Telegram accounts have a name but no email address.
+const label = computed(() => auth.session?.name || email.value || "Signed in");
 
 async function logout() {
   await auth.logout();
@@ -60,7 +61,8 @@ async function logout() {
         :key="item.name"
         :to="{ name: item.name }"
         class="nav-link"
-        active-class="nav-link-active"
+        :active-class="item.name === 'dashboard' ? '' : 'nav-link-active'"
+        exact-active-class="nav-link-active"
       >
         {{ item.label }}
       </RouterLink>
@@ -85,11 +87,13 @@ async function logout() {
       </div>
 
       <div class="profile">
-        <span class="avatar">{{ initial }}</span>
-        <div class="who">
-          <span class="who-email" :title="email">{{ email || "Signed in" }}</span>
-          <span class="who-role">{{ role }}</span>
-        </div>
+        <RouterLink :to="{ name: 'settings' }" class="me" :title="email || label">
+          <UserAvatar />
+          <span class="who">
+            <span class="who-email">{{ label }}</span>
+            <span class="who-role">{{ role }}</span>
+          </span>
+        </RouterLink>
         <button class="signout" title="Sign out" aria-label="Sign out" @click="logout">
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2">
             <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
@@ -167,19 +171,13 @@ async function logout() {
   background: var(--pulse-surface);
   border: 1px solid var(--pulse-border);
 }
-.avatar {
-  width: 30px;
-  height: 30px;
-  border-radius: 9px;
-  display: grid;
-  place-items: center;
-  background: rgba(199, 245, 66, 0.14);
-  color: var(--pulse-accent);
-  border: 1px solid rgba(199, 245, 66, 0.3);
-  font-family: var(--pulse-font-display);
-  font-weight: 700;
-  font-size: 14px;
-  flex-shrink: 0;
+.me {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  min-width: 0;
+  color: inherit;
 }
 .who {
   display: flex;

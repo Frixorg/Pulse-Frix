@@ -74,7 +74,8 @@ func (s *Server) handleChangeEmail(w http.ResponseWriter, r *http.Request) {
 	}
 	s.audit.Record(p.OrgID, p.Email, "account.email_change", "success", clientIP(r),
 		map[string]any{"new_email": email})
-	JSON(w, http.StatusOK, sessionPayload(email, p.Role, true))
+	p.Email = email
+	JSON(w, http.StatusOK, sessionPayload(p))
 }
 
 func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
@@ -116,7 +117,7 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 	if err := s.store.DeleteSessionsForUser(p.UserID); err != nil {
 		s.logger.Warn("account: could not revoke existing sessions", "error", err)
 	}
-	if err := s.issueSession(w, p.OrgID, p.UserID); err != nil {
+	if err := s.issueSession(w, r, p.OrgID, p.UserID); err != nil {
 		// The password did change; the browser simply has to sign in again.
 		s.audit.Record(p.OrgID, p.Email, "account.password_change", "success", clientIP(r), nil)
 		clearSessionCookie(w)
@@ -124,5 +125,5 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.audit.Record(p.OrgID, p.Email, "account.password_change", "success", clientIP(r), nil)
-	JSON(w, http.StatusOK, sessionPayload(p.Email, p.Role, true))
+	JSON(w, http.StatusOK, sessionPayload(p))
 }

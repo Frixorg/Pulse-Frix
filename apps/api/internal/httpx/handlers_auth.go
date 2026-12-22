@@ -38,12 +38,12 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := s.issueSession(w, mem.OrgID, user.ID); err != nil {
+	if err := s.issueSession(w, r, mem.OrgID, user.ID); err != nil {
 		Fail(w, r, http.StatusInternalServerError, CodeInternal, "could not create session")
 		return
 	}
 	s.audit.Record(mem.OrgID, user.Email, "auth.login", "success", clientIP(r), nil)
-	JSON(w, http.StatusOK, sessionPayload(user.Email, mem.Role, true))
+	JSON(w, http.StatusOK, sessionPayload(principalOf(user, mem)))
 }
 
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
@@ -60,5 +60,5 @@ func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
 		Fail(w, r, http.StatusUnauthorized, CodeAuth, "not authenticated")
 		return
 	}
-	JSON(w, http.StatusOK, sessionPayload(p.Email, p.Role, p.HasPassword))
+	JSON(w, http.StatusOK, sessionPayload(p))
 }

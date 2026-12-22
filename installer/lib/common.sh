@@ -38,14 +38,19 @@ gen_secret() {
   fi
 }
 
+# env_value prints the value of KEY in an env file, or nothing.
+env_value() {
+  as_root sed -n "s/^$2=//p" "$1" 2>/dev/null | head -n 1 || true
+}
+
 # port_in_use returns 0 if a TCP port is currently listening.
 port_in_use() {
   local port="$1"
   if have ss; then ss -ltn 2>/dev/null | awk '{print $4}' | grep -Eq "[:.]$port\$"
   elif have netstat; then netstat -ltn 2>/dev/null | awk '{print $4}' | grep -Eq "[:.]$port\$"
   else
-    # Fallback: try to bind with bash /dev/tcp (best-effort).
-    ! (echo >"/dev/tcp/127.0.0.1/$port") 2>/dev/null
+    # Fallback: a connection that succeeds means someone is listening.
+    (echo >"/dev/tcp/127.0.0.1/$port") 2>/dev/null
   fi
 }
 

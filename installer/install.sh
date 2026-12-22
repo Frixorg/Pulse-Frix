@@ -231,10 +231,20 @@ apply() {
   session_secret="$(gen_secret)"; jwt_key="$(gen_secret)"; db_pass="$(gen_secret)"
   env_file="$PULSE_HOME/.env"
 
+  # Installing again must not lock anyone out: the database only opens with the
+  # password it was created with, and stored server keys only decrypt with the
+  # session secret of that time. So whatever an earlier install chose stays.
+  local kept
+  kept="$(env_value "$env_file" PULSE_SESSION_SECRET)"; session_secret="${kept:-$session_secret}"
+  kept="$(env_value "$env_file" PULSE_JWT_SIGNING_KEY)"; jwt_key="${kept:-$jwt_key}"
+  kept="$(env_value "$env_file" POSTGRES_PASSWORD)"; db_pass="${kept:-$db_pass}"
+
   # Self-hosted bootstrap: create an initial admin + a local enrollment token so
   # the agent can enroll over the same secure enroll+ingest path as cloud mode.
-  ADMIN_EMAIL="${ADMIN_EMAIL:-admin@${DOMAIN:-localhost}}"
-  ADMIN_PASSWORD="$(gen_secret | cut -c1-20)"
+  kept="$(env_value "$env_file" ADMIN_EMAIL)"
+  ADMIN_EMAIL="${kept:-${ADMIN_EMAIL:-admin@${DOMAIN:-localhost}}}"
+  kept="$(env_value "$env_file" ADMIN_PASSWORD)"
+  ADMIN_PASSWORD="${kept:-$(gen_secret | cut -c1-20)}"
   local api_url agent_mode local_enroll
   if [ "$MODE" = "cloud" ]; then
     api_url="${PULSE_API_URL:-https://pulse.frix.me}"; agent_mode="cloud"; local_enroll="$ENROLL_TOKEN"

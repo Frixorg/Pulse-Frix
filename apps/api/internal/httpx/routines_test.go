@@ -177,6 +177,40 @@ func TestRoutineStopsAtFirstFailure(t *testing.T) {
 	}
 }
 
+// A script made executable on the server used to block every later pull.
+func TestRoutinePullKeepsLocalChanges(t *testing.T) {
+	g := newRoutineRig(t)
+	sh := func(script string) string {
+		t.Helper()
+		cmd := exec.Command("sh", "-ec", script)
+		cmd.Dir = g.home
+		cmd.Env = append(os.Environ(), "HOME="+g.home)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%s: %v\n%s", script, err, out)
+		}
+		return string(out)
+	}
+	sh(`git config --global user.email a@b.c; git config --global user.name A; git config --global protocol.file.allow always
+git init -q -b main up; cd up; printf 'one\ntwo\n' > deploy.sh; chmod 644 deploy.sh; git add .; git commit -qm 1; cd ..
+git clone -q up site; chmod +x site/deploy.sh
+cd up; printf 'one\nTWO\n' > deploy.sh; git commit -qam 2`)
+	rt := g.routine(t, "~/site", "git pull", "test -x deploy.sh && grep TWO deploy.sh")
+	if run := g.finished(t, g.run(t, rt).ID); run.Status != model.RunSuccess {
+		t.Fatalf("a mode change blocked the pull: %+v", run)
+	}
+
+	// An edit to the same line cannot be put back: fail, keep it, stay clean.
+	sh(`printf 'one\nmine\n' > site/deploy.sh; cd up; printf 'one\nthree\n' > deploy.sh; git commit -qam 3`)
+	run := g.finished(t, g.run(t, rt).ID)
+	if run.Status != model.RunFailed || !strings.Contains(run.Error, "clash with the update: deploy.sh") {
+		t.Fatalf("status %s, error %q, output %q", run.Status, run.Error, run.Steps[0].Output)
+	}
+	if got := sh(`cd site; cat deploy.sh; git status --short; git stash show -p`); !strings.HasPrefix(got, "one\nthree\ndiff") || !strings.Contains(got, "+mine") {
+		t.Fatalf("folder left in a bad state:\n%s", got)
+	}
+}
+
 func TestRoutineStop(t *testing.T) {
 	g := newRoutineRig(t)
 	rt := g.routine(t, "", "echo up; sleep 30; touch late")
@@ -365,7 +399,7 @@ func TestRoutineFromTelegram(t *testing.T) {
 	// A stranger gets nothing, whatever they press.
 	g.s.telegram.handleUpdate(ctx, private(me, "/routines"))
 	g.s.telegram.handleUpdate(ctx, press(me, me, 7, "rt:r:"+rt.ID))
-	if runs() != 0 || !g.said("link your Telegram first") || g.said("Redeploy") {
+	if runs() != 0 || !g.said("Use from Telegram") || g.said("Redeploy") {
 		t.Fatalf("stranger: %q", g.fake.sent)
 	}
 

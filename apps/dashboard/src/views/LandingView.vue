@@ -6,23 +6,23 @@ import ThemeToggle from "@/components/ThemeToggle.vue";
 import BrandMark from "@/components/BrandMark.vue";
 import BrandHorizon from "@/components/BrandHorizon.vue";
 import TrafficFlow from "@/components/network/TrafficFlow.vue";
+import TileField from "@/components/landing/TileField.vue";
+import FoundWave from "@/components/landing/FoundWave.vue";
+import CommandBlock from "@/components/CommandBlock.vue";
 import DiskBar from "@/components/storage/DiskBar.vue";
 
 const auth = useAuthStore();
 const isAuthed = computed(() => auth.isAuthenticated);
 
 const REPO = "https://github.com/Frixorg/Pulse-Frix";
-const command = `git clone ${REPO}.git\ncd Pulse-Frix\n./installer/install.sh`;
-const copied = ref("");
-async function copy() {
-  try {
-    await navigator.clipboard.writeText(command);
-    copied.value = "Copied";
-  } catch {
-    copied.value = "Select the text to copy it";
-  }
-  setTimeout(() => (copied.value = ""), 2000);
-}
+const CLONE = `git clone ${REPO}\ncd Pulse-Frix\n`;
+const cloud = `${CLONE}sudo PULSE_API_URL=https://pulse.frix.me \\\n  bash installer/install.sh --mode cloud \\\n  --enrollment-token <your-key>`;
+const own = `${CLONE}sudo bash installer/install.sh --mode local`;
+
+// The commands type themselves out once they come into view.
+const ways = ref<HTMLElement | null>(null);
+const typing = ref(false);
+let watcher: IntersectionObserver | undefined;
 
 // Example readings for the real dashboard parts shown below.
 const GB = 1024 ** 3;
@@ -36,21 +36,30 @@ const at = ref(0);
 let timer: number | undefined;
 onMounted(() => {
   if (!auth.checked) auth.fetchSession();
+  watcher = new IntersectionObserver((e) => {
+    if (!e.some((x) => x.isIntersecting)) return;
+    typing.value = true;
+    watcher?.disconnect();
+  }, { threshold: 0.35 });
+  if (ways.value) watcher.observe(ways.value);
   if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
   timer = window.setInterval(() => (at.value = (at.value + 1) % SAMPLES.length), 6000);
 });
-onBeforeUnmount(() => clearInterval(timer));
+onBeforeUnmount(() => {
+  clearInterval(timer);
+  watcher?.disconnect();
+});
 const parts = [
   { label: "Docker images", bytes: 38 * GB, slot: 1 },
   { label: "Docker volumes", bytes: 21 * GB, slot: 2 },
   { label: "Container layers", bytes: 4 * GB, slot: 3 },
   { label: "Everything else", bytes: 33 * GB, slot: 4 },
 ];
-const FOUND = ["Containers", "Websites", "Databases", "Open ports", "Certificates", "Disks", "Logs"];
 </script>
 
 <template>
   <div class="lp">
+    <TileField />
     <a class="skip" href="#main">Skip to content</a>
     <header>
       <a class="brand" href="#main"><BrandMark motion="once" />PulseFrix</a>
@@ -74,7 +83,7 @@ const FOUND = ["Containers", "Websites", "Databases", "Open ports", "Certificate
 
       <section class="found">
         <h2>Nothing to set up. It looks around by itself.</h2>
-        <ul><li v-for="f in FOUND" :key="f">{{ f }}</li></ul>
+        <FoundWave />
       </section>
 
       <section class="show">
@@ -104,19 +113,20 @@ const FOUND = ["Containers", "Websites", "Databases", "Open ports", "Certificate
         </dl>
       </section>
 
-      <section id="host" class="ways">
+      <section id="host" ref="ways" class="ways">
         <h2>Two ways to run it</h2>
         <div>
           <article>
             <h3>On pulse.frix.me</h3>
             <p>Sign in, create a key, and run the agent on your server. It connects out to us, so you don't open a port.</p>
-            <RouterLink class="btn" :to="isAuthed ? '/app' : '/login'">{{ isAuthed ? "Open dashboard" : "Add your server" }}</RouterLink>
+            <CommandBlock :key="`c${typing}`" title="Your server" :code="cloud" :typed="typing" />
+            <RouterLink class="btn" :to="isAuthed ? '/app' : '/login'">{{ isAuthed ? "Open dashboard" : "Get your key" }}</RouterLink>
           </article>
           <article>
             <h3>On your own server</h3>
             <p>The dashboard and all its data stay on your machine. Free and open source under GPL-3.0.</p>
-            <pre tabindex="0">{{ command }}</pre>
-            <button type="button" class="btn line" aria-live="polite" @click="copy">{{ copied || "Copy commands" }}</button>
+            <CommandBlock :key="`o${typing}`" title="Your server" :code="own" :typed="typing" />
+            <a class="btn line" :href="`${REPO}/blob/main/docs/SELF_HOSTING.md`">Read the guide</a>
           </article>
         </div>
       </section>
@@ -138,6 +148,12 @@ const FOUND = ["Containers", "Websites", "Databases", "Open ports", "Certificate
   background: var(--pulse-bg);
   color: var(--pulse-text);
   font-family: var(--pulse-font-display);
+}
+header,
+main,
+footer {
+  position: relative;
+  z-index: 1;
 }
 header,
 main > section:not(.hero),
@@ -195,8 +211,7 @@ footer a:hover {
   color: var(--pulse-text);
 }
 a:focus-visible,
-button:focus-visible,
-pre:focus-visible {
+button:focus-visible {
   outline: 2px solid var(--pulse-accent);
   outline-offset: 3px;
 }
@@ -281,16 +296,8 @@ dd {
 main > section:not(.hero) {
   padding-top: clamp(88px, 13vw, 150px);
 }
-.found ul {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 28px;
-  margin: 22px 0 0;
-  padding: 0;
-  list-style: none;
-  font-size: clamp(20px, 2.6vw, 28px);
-  letter-spacing: -0.02em;
-  color: var(--pulse-text-muted);
+.found h2 {
+  text-align: center;
 }
 .text {
   display: grid;
@@ -330,32 +337,30 @@ dd {
 .ways > div {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr));
-  gap: 48px 64px;
+  gap: 20px;
   margin-top: 34px;
 }
 article {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 14px;
+  gap: 16px;
   min-width: 0;
+  padding: clamp(18px, 3vw, 30px);
+  border: 1px solid var(--pulse-border);
+  border-radius: 28px;
+  background: var(--pulse-solid);
+}
+article .term {
+  flex: 1;
+}
+article .btn {
+  margin-top: 6px;
 }
 h3 {
   font-size: 23px;
   font-weight: 700;
   letter-spacing: -0.02em;
-}
-pre {
-  width: 100%;
-  margin: 0;
-  padding: 16px 18px;
-  overflow-x: auto;
-  border: 1px solid var(--pulse-border);
-  border-radius: 14px;
-  background: var(--pulse-solid-2);
-  font-family: var(--pulse-font-mono);
-  font-size: 13px;
-  line-height: 1.8;
 }
 footer {
   display: flex;

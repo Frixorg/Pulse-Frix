@@ -31,6 +31,12 @@ The API needs `PULSE_SESSION_SECRET` set to at least 32 random characters
   readable by that user only. They are removed when it ends.
 - Pulse keeps the last 50 runs per server, with up to 64 KB of output per step.
 
+### Pulling when files changed on the server
+
+A plain `git pull` in a routine sets local changes aside, pulls, and puts them back. If they
+clash with the update, the routine stops and names the files. The changes stay saved in
+`git stash`; run the routine again to deploy without them.
+
 ## From Telegram
 
 1. Set up the bot ([TELEGRAM.md](./TELEGRAM.md)).

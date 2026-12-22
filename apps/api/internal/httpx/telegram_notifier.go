@@ -39,6 +39,7 @@ type telegramService struct {
 	pending  map[string]*pendingLink    // orgID -> link in progress
 	invites  map[string]*operatorInvite // code -> see telegram_routines.go
 	added    map[int64][]addedChat      // Telegram user -> chats they added the bot to
+	pressed  map[int64]time.Time        // chatID -> last button press
 	replied  map[int64]time.Time        // chatID -> last hint, so it cannot be made to spam
 	retryAt  map[int64]time.Time        // chatID -> do not send before
 
@@ -52,6 +53,7 @@ func newTelegramService(s *Server, client *telegram.Client) *telegramService {
 		pending:   map[string]*pendingLink{},
 		invites:   map[string]*operatorInvite{},
 		added:     map[int64][]addedChat{},
+		pressed:   map[int64]time.Time{},
 		replied:   map[int64]time.Time{},
 		retryAt:   map[int64]time.Time{},
 		editEvery: 2 * time.Second,
@@ -64,7 +66,7 @@ func (t *telegramService) run(ctx context.Context) {
 		return
 	}
 	go t.updateLoop(ctx)
-	go t.publishCommands(ctx)
+	go t.setUpProfile(ctx)
 	tick := time.NewTicker(telegramTick)
 	defer tick.Stop()
 	for {
@@ -147,7 +149,7 @@ func (t *telegramService) deliver(ctx context.Context, l *model.TelegramLink, no
 			alertSeverityRank(inst.Severity) < alertSeverityRank(l.Settings.MinSeverity) {
 			continue
 		}
-		if t.send(ctx, l, t.s.firingMessage(inst, hosts[inst.ServerID])) != nil {
+		if t.send(ctx, l, firingMessage(inst, hosts[inst.ServerID]), t.alertRows(l.OrgID, inst.ServerID)) != nil {
 			return
 		}
 		inst := inst
@@ -167,7 +169,7 @@ func (t *telegramService) deliver(ctx context.Context, l *model.TelegramLink, no
 		}
 		// A rule that was deleted or switched off did not recover either.
 		if l.Settings.AlertsEnabled && l.Settings.NotifyRecovery && ruleOn[inst.AlertID] {
-			if t.send(ctx, l, resolvedMessage(inst, hosts[inst.ServerID], now)) != nil {
+			if t.send(ctx, l, resolvedMessage(inst, hosts[inst.ServerID], now), t.alertRows(l.OrgID, inst.ServerID)) != nil {
 				return
 			}
 		}
@@ -177,7 +179,7 @@ func (t *telegramService) deliver(ctx context.Context, l *model.TelegramLink, no
 
 	if every := l.Settings.StatusEveryHours; every > 0 &&
 		l.LastStatusAt.Before(lastStatusSlot(now, every, l.Settings.StatusMinuteUTC)) {
-		if t.send(ctx, l, t.s.statusMessage(l.OrgID, now)) == nil {
+		if t.send(ctx, l, t.s.statusMessage(l.OrgID, now), t.statusRows(l.ChatType == "private")) == nil {
 			t.update(l, func(cur *model.TelegramLink) { cur.LastStatusAt = now })
 		}
 	}
@@ -198,14 +200,14 @@ func (t *telegramService) update(l *model.TelegramLink, fn func(*model.TelegramL
 }
 
 // send posts one message and records the outcome on the link.
-func (t *telegramService) send(ctx context.Context, l *model.TelegramLink, text string) error {
-	err := t.client.SendMessage(ctx, l.ChatID, text)
+func (t *telegramService) send(ctx context.Context, l *model.TelegramLink, text string, rows [][]telegram.Button) error {
+	_, err := t.client.Send(ctx, l.ChatID, text, rows)
 	var te *telegram.Error
 	if errors.As(err, &te) && te.MigrateTo != 0 {
 		newID := te.MigrateTo
 		t.update(l, func(cur *model.TelegramLink) { cur.ChatID = newID })
 		l.ChatID = newID
-		err = t.client.SendMessage(ctx, l.ChatID, text)
+		_, err = t.client.Send(ctx, l.ChatID, text, rows)
 	}
 	if err == nil {
 		now := time.Now().UTC()
@@ -276,13 +278,6 @@ func alertSeverityRank(s model.Severity) int {
 
 // --- messages ---
 
-func (s *Server) dashboardLink(label, path string) string {
-	if s.cfg.PublicURL == "" {
-		return ""
-	}
-	return fmt.Sprintf("\n\n<a href=\"%s\">%s</a>", html.EscapeString(s.cfg.PublicURL+path), html.EscapeString(label))
-}
-
 func (s *Server) hostnames(orgID string) map[string]string {
 	out := map[string]string{}
 	servers, _ := s.store.ListServers(orgID)
@@ -292,19 +287,27 @@ func (s *Server) hostnames(orgID string) map[string]string {
 	return out
 }
 
-func (s *Server) firingMessage(inst model.AlertInstance, host string) string {
-	icon := map[model.Severity]string{model.SevCritical: "🔴", model.SevWarning: "🟠"}[inst.Severity]
-	if icon == "" {
-		icon = "🔵"
+var severityWords = map[model.Severity][2]string{
+	model.SevCritical: {"🔴", "Critical"},
+	model.SevWarning:  {"🟠", "Warning"},
+}
+
+func severityWord(sev model.Severity) (icon, word string) {
+	if w, ok := severityWords[sev]; ok {
+		return w[0], w[1]
 	}
-	return fmt.Sprintf("%s <b>%s · %s</b>\n%s\n\n🖥 %s\n🕒 %s",
-		icon, inst.Severity, html.EscapeString(inst.Name), html.EscapeString(inst.RootCause),
-		html.EscapeString(host), inst.StartedAt.UTC().Format("2006-01-02 15:04 UTC")) +
-		s.dashboardLink("Open alerts", "/app/alerts")
+	return "🔵", "For your information"
+}
+
+func firingMessage(inst model.AlertInstance, host string) string {
+	icon, word := severityWord(inst.Severity)
+	return fmt.Sprintf("%s <b>%s</b>\n%s on <b>%s</b>\n\n<blockquote>%s</blockquote>\n🕒 Since %s",
+		icon, html.EscapeString(inst.Name), word, html.EscapeString(host), html.EscapeString(inst.RootCause),
+		inst.StartedAt.UTC().Format("2 Jan, 15:04 UTC"))
 }
 
 func resolvedMessage(inst model.AlertInstance, host string, now time.Time) string {
-	return fmt.Sprintf("🟢 <b>RESOLVED · %s</b>\nThe condition is no longer detected.\n\n🖥 %s\n⏱ Lasted %s",
+	return fmt.Sprintf("🟢 <b>%s</b>\nBack to normal on <b>%s</b>\n\n⏱ It lasted %s",
 		html.EscapeString(inst.Name), html.EscapeString(host), humanDuration(now.Sub(inst.StartedAt)))
 }
 
@@ -314,7 +317,7 @@ func (s *Server) statusMessage(orgID string, now time.Time) string {
 	b.WriteString("📊 <b>Server status</b>")
 	servers, err := s.store.ListServers(orgID)
 	if err != nil || len(servers) == 0 {
-		b.WriteString("\n\nNo servers are connected.")
+		b.WriteString("\n\nNo servers are connected yet.")
 		return b.String()
 	}
 	// Telegram caps a message at 4096 characters.
@@ -330,43 +333,64 @@ func (s *Server) statusMessage(orgID string, now time.Time) string {
 		}
 		host := html.EscapeString(string(name))
 		if silent := now.Sub(srv.LastSeenAt); silent > serverStaleAfter {
-			fmt.Fprintf(&b, "\n\n🔴 <b>%s</b>\nOffline · last report %s ago", host, humanDuration(silent))
+			fmt.Fprintf(&b, "\n\n🔴 <b>%s</b>\nOffline, last heard from %s ago", host, humanDuration(silent))
 			continue
 		}
 		fmt.Fprintf(&b, "\n\n🟢 <b>%s</b>", host)
 		if raw, err := s.store.GetMetrics(orgID, srv.ServerID); err == nil {
-			b.WriteString("\n" + usageLine(raw))
+			if lines := usageBars(raw); lines != "" {
+				b.WriteString("\n<pre>" + lines + "</pre>")
+			}
 		}
-		if snap, err := s.loadSnapshot(orgID, srv.ID); err == nil {
-			running, total := 0, 0
-			for _, c := range s.resourcesOfType(snap, "docker_container") {
-				total++
-				if c.Status == "running" {
-					running++
-				}
-			}
-			if total > 0 {
-				fmt.Fprintf(&b, "\n📦 %d of %d containers running", running, total)
-			}
+		if running, total := s.containerCount(orgID, srv.ID); total > 0 {
+			fmt.Fprintf(&b, "\n📦 %d of %d containers running", running, total)
 		}
 	}
-	if n := len(s.firingInstances(orgID)); n > 0 {
-		noun := "alerts"
-		if n == 1 {
-			noun = "alert"
-		}
-		fmt.Fprintf(&b, "\n\n🚨 %d %s firing", n, noun)
-	} else {
+	switch n := len(s.firingInstances(orgID)); n {
+	case 0:
 		b.WriteString("\n\n✅ No alerts firing")
+	case 1:
+		b.WriteString("\n\n🚨 <b>1 alert firing</b>")
+	default:
+		fmt.Fprintf(&b, "\n\n🚨 <b>%d alerts firing</b>", n)
 	}
-	return b.String() + s.dashboardLink("Open dashboard", "/app")
+	return b.String() + "\n<i>" + now.Format("2 Jan, 15:04 UTC") + "</i>"
+}
+
+func (s *Server) containerCount(orgID, serverID string) (running, total int) {
+	snap, err := s.loadSnapshot(orgID, serverID)
+	if err != nil {
+		return 0, 0
+	}
+	for _, c := range s.resourcesOfType(snap, "docker_container") {
+		total++
+		if c.Status == "running" {
+			running++
+		}
+	}
+	return running, total
+}
+
+var usageNames = [][2]string{{"cpu", "CPU "}, {"memory", "RAM "}, {"disk", "Disk"}}
+
+// usageBars draws one small bar per reading.
+func usageBars(raw json.RawMessage) string {
+	const width = 10
+	var lines []string
+	for _, m := range usageNames {
+		if v, ok := metricValueFromSample(raw, m[0]); ok {
+			full := int(max(0, min(100, v))/100*width + 0.5)
+			lines = append(lines, fmt.Sprintf("%s %s%s %3.0f%%", m[1], strings.Repeat("▰", full), strings.Repeat("▱", width-full), v))
+		}
+	}
+	return strings.Join(lines, "\n")
 }
 
 func usageLine(raw json.RawMessage) string {
 	var parts []string
-	for _, m := range [][2]string{{"cpu", "CPU"}, {"memory", "RAM"}, {"disk", "Disk"}} {
+	for _, m := range usageNames {
 		if v, ok := metricValueFromSample(raw, m[0]); ok {
-			parts = append(parts, fmt.Sprintf("%s %.0f%%", m[1], v))
+			parts = append(parts, fmt.Sprintf("%s %.0f%%", strings.TrimSpace(m[1]), v))
 		}
 	}
 	return strings.Join(parts, " · ")

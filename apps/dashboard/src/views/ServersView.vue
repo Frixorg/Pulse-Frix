@@ -14,7 +14,7 @@ import SegControl from "@/components/SegControl.vue";
 import ServerName from "@/components/ServerName.vue";
 import ServerRack from "@/components/servers/ServerRack.vue";
 import { bytes, timeAgo, uptime } from "@/lib/format";
-import { persisted } from "@/lib/persisted";
+import { choice } from "@/lib/prefs";
 import { isOffline, serverName } from "@/lib/servers";
 
 const servers = useServersStore();
@@ -44,7 +44,7 @@ onMounted(() => {
 onBeforeUnmount(() => clearInterval(poll));
 
 const summaries = ref<Record<string, ServerSummary>>({});
-const view = persisted("pulse-servers-view", ["cards", "table"] as const);
+const view = choice("servers-view", ["cards", "table"] as const);
 const alerts = (id: string) => {
   const c = summaries.value[id]?.counts;
   return c ? c.alerts_critical + c.alerts_warning : 0;

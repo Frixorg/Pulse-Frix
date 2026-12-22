@@ -121,7 +121,7 @@ func TestRenameServer(t *testing.T) {
 	_ = st.EnsureServer(org, "srv1", "web2", list[0].LastSeenAt, model.HealthHealthy)
 	s.telegram.deliverAll(context.Background(), list[0].LastSeenAt)
 	got := fake.take()
-	if len(got) != 1 || !strings.Contains(got[0], "🖥 Main shop") || !strings.Contains(got[0], "on Main shop") {
+	if len(got) != 1 || !strings.Contains(got[0], "Critical on <b>Main shop</b>") || !strings.Contains(got[0], "on Main shop") {
 		t.Fatalf("alert does not use the name: %q", got)
 	}
 	if code, body := do("PATCH", path, `{"name":""}`); code != 200 || !strings.Contains(body, `"name":""`) {

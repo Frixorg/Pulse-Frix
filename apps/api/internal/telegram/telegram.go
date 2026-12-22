@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -29,6 +30,8 @@ type Client struct {
 	base  string
 	token string
 	http  *http.Client
+	// banner is the id Telegram gave the uploaded banner.
+	banner atomic.Value
 }
 
 // New returns a client, or nil when no token is configured.
@@ -93,6 +96,8 @@ type Message struct {
 	From *User  `json:"from"` // absent for channel posts
 	Date int64  `json:"date"`
 	Text string `json:"text"`
+	// Photo is set on a picture message, whose text cannot be edited.
+	Photo []PhotoSize `json:"photo"`
 }
 
 // User is the person behind a message, a button press or a membership change.
@@ -123,11 +128,19 @@ type Callback struct {
 	Message *Message `json:"message"` // the message the button is on
 }
 
+// Button styles. An app that does not know them shows a plain button.
+const (
+	Primary = "primary"
+	Success = "success"
+	Danger  = "danger"
+)
+
 // Button is one inline button: a link, or data sent back to the bot.
 type Button struct {
-	Text string `json:"text"`
-	URL  string `json:"url,omitempty"`
-	Data string `json:"callback_data,omitempty"`
+	Text  string `json:"text"`
+	Style string `json:"style,omitempty"`
+	URL   string `json:"url,omitempty"`
+	Data  string `json:"callback_data,omitempty"`
 }
 
 // Update is one incoming event.
@@ -224,6 +237,20 @@ func (c *Client) SetPrivateCommands(ctx context.Context, commands []Command) err
 	}, nil, 10*time.Second)
 }
 
+// SetCommands fills the menu in groups, for everybody.
+func (c *Client) SetCommands(ctx context.Context, commands []Command) error {
+	return c.call(ctx, "setMyCommands", map[string]any{"commands": commands}, nil, 10*time.Second)
+}
+
+// Popup answers a pressed button with a small window, of at most 200
+// characters, that only the person who pressed it sees.
+func (c *Client) Popup(ctx context.Context, id, text string) error {
+	if r := []rune(text); len(r) > 200 {
+		text = string(r[:199]) + "…"
+	}
+	return c.call(ctx, "answerCallbackQuery", map[string]any{"callback_query_id": id, "text": text, "show_alert": true}, nil, 10*time.Second)
+}
+
 // AnswerCallback stops the spinner on a pressed button, with an optional note.
 func (c *Client) AnswerCallback(ctx context.Context, id, note string) error {
 	return c.call(ctx, "answerCallbackQuery", map[string]any{"callback_query_id": id, "text": note}, nil, 10*time.Second)
@@ -234,13 +261,17 @@ func (c *Client) call(ctx context.Context, method string, params any, out any, t
 	if err != nil {
 		return err
 	}
+	return c.post(ctx, method, "application/json", bytes.NewReader(body), out, timeout)
+}
+
+func (c *Client) post(ctx context.Context, method, contentType string, body io.Reader, out any, timeout time.Duration) error {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base+"/bot"+c.token+"/"+method, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base+"/bot"+c.token+"/"+method, body)
 	if err != nil {
 		return errors.New("telegram: invalid API address or token")
 	}
-	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Content-Type", contentType)
 	resp, err := c.http.Do(req)
 	if err != nil {
 		var ue *url.Error

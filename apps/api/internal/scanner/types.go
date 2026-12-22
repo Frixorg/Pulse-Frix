@@ -10,6 +10,8 @@
 package scanner
 
 import (
+	"context"
+	"net"
 	"net/http"
 	"sync"
 	"time"
@@ -32,11 +34,11 @@ const (
 
 // Check status after a run.
 const (
-	StatusPass    = "pass"     // ran, nothing flagged
-	StatusIssues  = "issues"   // ran, produced findings
-	StatusError   = "error"    // the check itself failed to run
-	StatusSkipped = "skipped"  // not applicable (e.g. active check, no targets)
-	StatusNotRun  = "not_run"  // catalogue default, before any scan
+	StatusPass    = "pass"    // ran, nothing flagged
+	StatusIssues  = "issues"  // ran, produced findings
+	StatusError   = "error"   // the check itself failed to run
+	StatusSkipped = "skipped" // not applicable (e.g. active check, no targets)
+	StatusNotRun  = "not_run" // catalogue default, before any scan
 )
 
 // Scan lifecycle.
@@ -70,21 +72,35 @@ type Category struct {
 	Icon        string `json:"icon"`
 }
 
-// Finding is a single risk observation. PulseFrix reports; it never remediates.
+// Finding is one problem, however many places it shows up in. PulseFrix
+// reports; it never remediates.
 type Finding struct {
-	ID             string   `json:"id"`
-	CheckID        string   `json:"check_id"`
-	Category       string   `json:"category"`
-	Severity       string   `json:"severity"`
-	Title          string   `json:"title"`
-	Resource       string   `json:"resource,omitempty"`
-	Detail         string   `json:"detail"`
-	Evidence       string   `json:"evidence,omitempty"`
+	ID       string `json:"id"`
+	CheckID  string `json:"check_id"`
+	Category string `json:"category"`
+	Severity string `json:"severity"`
+	Title    string `json:"title"`
+	// Affected lists the sites, containers or ports it was seen on.
+	Affected []string `json:"affected,omitempty"`
+	// Detail says what it means for the operator, in a sentence or two.
+	Detail   string `json:"detail"`
+	Evidence string `json:"evidence,omitempty"`
+	// Certain is false when Pulse saw a sign of the problem, not the problem.
+	Certain        bool     `json:"certain"`
 	Recommendation string   `json:"recommendation"`
-	CVSS           float64  `json:"cvss,omitempty"`
+	Fix            *Fix     `json:"fix,omitempty"`
 	OWASP          string   `json:"owasp,omitempty"`
 	CWE            string   `json:"cwe,omitempty"`
 	References     []string `json:"references,omitempty"`
+}
+
+// Fix is something to paste, made for this server.
+type Fix struct {
+	Where string `json:"where"` // the file or place it belongs in
+	Code  string `json:"code"`
+	Shell bool   `json:"shell"` // commands rather than configuration
+	// Check is a command that shows whether it worked.
+	Check string `json:"check,omitempty"`
 }
 
 // Check is one probe in the catalogue plus its per-scan outcome.
@@ -99,6 +115,7 @@ type Check struct {
 	// Outcome fields, populated during a scan.
 	Status     string `json:"status"`
 	Count      int    `json:"count"`
+	Scope      string `json:"scope,omitempty"` // what was looked at, e.g. "8 sites"
 	Note       string `json:"note,omitempty"`
 	DurationMS int64  `json:"duration_ms,omitempty"`
 }
@@ -159,6 +176,8 @@ type Resource struct {
 	Health     string
 	Attributes map[string]any
 	Ports      []Port
+	Volumes    []string
+	Labels     map[string]string
 }
 
 // Target is one public URL the active checks probe.
@@ -174,11 +193,15 @@ type Input struct {
 	Hostname  string
 	Resources []Resource
 	Targets   []Target
+	// HostMemory is the server's memory in bytes, or 0 when unknown.
+	HostMemory float64
 
 	// Set by the manager before a scan; not serialized.
 	httpClient *http.Client
+	dial       func(ctx context.Context, network, addr string) (net.Conn, error)
+	live       bool // the sites are checked in this scan too
 	mu         sync.Mutex
-	rootCache  map[string]*httpResult
+	pages      map[string]*httpResult
 }
 
 func (in *Input) resourcesOfType(types ...string) []Resource {
@@ -236,16 +259,4 @@ func attrStrings(m map[string]any, k string) []string {
 		}
 	}
 	return out
-}
-
-// sshdEvidence names the file a setting actually came from. On a cloud image
-// the effective sshd policy is almost never written in /etc/ssh/sshd_config —
-// it comes from a drop-in that sshd parses first — so pointing at the wrong
-// file sends an operator editing something that will never take effect.
-func sshdEvidence(m map[string]any, sourceKey string) string {
-	src := attrString(m, sourceKey)
-	if src == "" {
-		return ""
-	}
-	return "set in " + src
 }

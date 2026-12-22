@@ -124,6 +124,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/account/avatar", s.requireAuth(s.handleAvatar))
 	mux.HandleFunc("GET /api/v1/account/profile", s.requireAuth(s.handleProfile))
 	mux.HandleFunc("PATCH /api/v1/account/profile", s.requireAuth(s.handleUpdateProfile))
+	mux.HandleFunc("GET /api/v1/account/preferences", s.requireAuth(s.handlePreferences))
+	mux.HandleFunc("PATCH /api/v1/account/preferences", s.requireAuth(s.handleUpdatePreferences))
 	mux.HandleFunc("GET /api/v1/account/sessions", s.requireAuth(s.handleListSessions))
 	mux.HandleFunc("DELETE /api/v1/account/sessions/{id}", s.requireAuth(s.handleRevokeSessions))
 

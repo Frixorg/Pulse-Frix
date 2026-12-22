@@ -291,11 +291,14 @@ export interface SecurityFinding {
   category: string;
   severity: FindingSeverity;
   title: string;
-  resource?: string;
+  /** The sites, containers or ports it was seen on. */
+  affected?: string[];
   detail: string;
   evidence?: string;
+  /** False when Pulse saw a sign of the problem, not the problem itself. */
+  certain: boolean;
   recommendation: string;
-  cvss?: number;
+  fix?: { where: string; code: string; shell: boolean; check?: string };
   owasp?: string;
   cwe?: string;
   references?: string[];
@@ -309,6 +312,8 @@ export interface SecurityCheck {
   owasp?: string;
   status: CheckStatus;
   count: number;
+  /** What was looked at, e.g. "8 sites". */
+  scope?: string;
   note?: string;
   duration_ms?: number;
 }

@@ -2,22 +2,15 @@
 import { ref, computed } from "vue";
 import { RouterLink } from "vue-router";
 import AtmosphereBg from "@/components/AtmosphereBg.vue";
+import CommandBlock from "@/components/CommandBlock.vue";
 import BrandMark from "@/components/BrandMark.vue";
 
 const domain = ref("");
-const copied = ref("");
 
 const dom = computed(() => domain.value.trim() || "pulse.your-domain.com");
 
-const cloneCmd = "git clone https://github.com/Frixorg/Pulse-Frix.git pulse && cd pulse";
+const cloneCmd = "git clone https://github.com/Frixorg/Pulse-Frix.git pulse\ncd pulse";
 const installCmd = computed(() => `sudo bash installer/install.sh --mode local --domain ${dom.value}`);
-
-function copy(text: string, id: string) {
-  navigator.clipboard?.writeText(text).then(() => {
-    copied.value = id;
-    setTimeout(() => (copied.value = ""), 1600);
-  });
-}
 </script>
 
 <template>
@@ -60,10 +53,7 @@ function copy(text: string, id: string) {
           <div class="body">
             <h3>Clone Pulse on the VPS</h3>
             <p>SSH into your server, then:</p>
-            <button class="cmd" :class="{ ok: copied === 'clone' }" @click="copy(cloneCmd, 'clone')">
-              <span class="p">$</span><span class="t">{{ cloneCmd }}</span>
-              <span class="c">{{ copied === 'clone' ? 'copied' : 'copy' }}</span>
-            </button>
+            <CommandBlock title="Your server" :code="cloneCmd" />
           </div>
         </li>
 
@@ -72,10 +62,7 @@ function copy(text: string, id: string) {
           <div class="body">
             <h3>Run the self-hosted installer</h3>
             <p>It discovers your infrastructure read-only, shows a plan, then brings up the full stack (dashboard, API, database, monitoring) on an isolated network — nothing existing is touched. Requires Docker.</p>
-            <button class="cmd" :class="{ ok: copied === 'install' }" @click="copy(installCmd, 'install')">
-              <span class="p">$</span><span class="t">{{ installCmd }}</span>
-              <span class="c">{{ copied === 'install' ? 'copied' : 'copy' }}</span>
-            </button>
+            <CommandBlock title="Your server" :code="installCmd" />
             <p class="note">
               When it finishes, the installer prints an <b>admin email and password</b> once — copy them somewhere safe.
             </p>
@@ -244,42 +231,6 @@ function copy(text: string, id: string) {
 }
 .note {
   font-size: 12.5px;
-}
-.cmd {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  padding: 11px 13px;
-  border-radius: 11px;
-  background: var(--pulse-solid-2);
-  border: 1px solid var(--pulse-border);
-  font-family: var(--pulse-font-mono);
-  font-size: 12.5px;
-  color: var(--pulse-text);
-  cursor: pointer;
-  text-align: left;
-  transition: border-color 0.15s;
-}
-.cmd:hover {
-  border-color: rgba(199, 245, 66, 0.5);
-}
-.cmd.ok {
-  border-color: var(--pulse-accent);
-}
-.cmd .p {
-  color: var(--pulse-accent);
-}
-.cmd .t {
-  flex: 1;
-  overflow-x: auto;
-  white-space: nowrap;
-}
-.cmd .c {
-  font-size: 10px;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: var(--pulse-text-muted);
 }
 .open-btn {
   display: inline-block;

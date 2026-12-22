@@ -13,7 +13,7 @@ import MetricChart from "@/components/charts/MetricChart.vue";
 import SparkLine from "@/components/charts/SparkLine.vue";
 import BusyHours from "@/components/charts/BusyHours.vue";
 import { bytes } from "@/lib/format";
-import { persisted } from "@/lib/persisted";
+import { choice } from "@/lib/prefs";
 import { isRunning, num } from "@/lib/resources";
 import { stats, thin, trend } from "@/lib/series";
 
@@ -47,8 +47,8 @@ const RANGES = ["1h", "6h", "24h", "7d", "30d"] as const;
 type Range = (typeof RANGES)[number];
 const HOUR = 3600e3;
 const RANGE_MS: Record<Range, number> = { "1h": HOUR, "6h": 6 * HOUR, "24h": 24 * HOUR, "7d": 168 * HOUR, "30d": 720 * HOUR };
-const range = persisted<Range>("pulse-metric-range", RANGES);
-const focus = persisted<SignalId>("pulse-metric-focus", SIGNAL_IDS);
+const range = choice<Range>("metric-range", RANGES);
+const focus = choice<SignalId>("metric-focus", SIGNAL_IDS);
 
 const series = ref<Record<string, MetricSeries>>({});
 const week = ref<Record<string, MetricPoint[]>>({});
@@ -160,7 +160,7 @@ const verdict = computed(() => {
 const when = (ms: number) => new Date(ms).toLocaleString(undefined, { ...(RANGE_MS[range.value] > 24 * HOUR ? { month: "short", day: "numeric" } : {}), hour: "2-digit", minute: "2-digit" });
 
 // Who is using it
-const by = ref<"cpu" | "memory">("cpu");
+const by = choice("metric-sort", ["cpu", "memory"] as const);
 const users = computed(() => {
   const key = by.value === "cpu" ? "cpu_percent" : "memory_bytes";
   const rows = resources.value

@@ -2,15 +2,13 @@
 import { computed } from "vue";
 import type { Resource } from "@/api/types";
 import { bytes } from "@/lib/format";
-import { tintOf } from "@/lib/tint";
 import { healthTone, isRunning, needsAttention, pct, ports, total } from "@/lib/resources";
 
 // One project as a flat, minimal shipping container: a tinted box with fine
 // ribs, four corner blocks and a pair of doors that slide apart when open.
-const props = defineProps<{ name: string; items: Resource[]; open: boolean }>();
+const props = defineProps<{ name: string; items: Resource[]; open: boolean; tint: string }>();
 defineEmits<{ (e: "toggle"): void }>();
 
-const tint = computed(() => tintOf(props.name));
 const running = computed(() => props.items.filter(isRunning).length);
 const bad = computed(() => props.items.filter(needsAttention).length);
 const cpu = computed(() => total(props.items, "cpu_percent"));
@@ -99,7 +97,7 @@ const published = computed(() => [
   border-radius: 6px;
   border: 1.5px solid var(--line);
   background: color-mix(in srgb, var(--tint) 9%, var(--pulse-solid));
-  transition: border-color 0.2s, background 0.2s;
+  transition: border-color 0.25s, background 0.25s;
 }
 .cargo:hover .hull {
   background: color-mix(in srgb, var(--tint) 14%, var(--pulse-solid));
@@ -120,6 +118,8 @@ const published = computed(() => [
   padding: 17px 16px 15px 18px;
 }
 .name {
+  /* Room for the grip and the colour, which lie over the box. */
+  margin-right: 62px;
   font-family: var(--pulse-font-display);
   font-size: 18px;
   font-weight: 700;

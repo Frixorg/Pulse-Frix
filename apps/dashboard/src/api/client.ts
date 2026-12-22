@@ -106,6 +106,10 @@ export const api = {
     request<SessionInfo>("/auth/login", { method: "POST", body: JSON.stringify({ email, password }) }),
   logout: () => request<{ status: string }>("/auth/logout", { method: "POST" }),
   session: () => request<SessionInfo>("/auth/session"),
+  /** Dashboard settings that follow the account to every device. */
+  preferences: () => request<Record<string, unknown>>("/account/preferences"),
+  savePreferences: (change: Record<string, unknown>, keepalive = false) =>
+    request<{ status: string }>("/account/preferences", { method: "PATCH", body: JSON.stringify(change), keepalive }),
   authProviders: () => request<{ providers: { name: string; start: string }[] }>("/auth/providers"),
 
   // first-boot provisioning

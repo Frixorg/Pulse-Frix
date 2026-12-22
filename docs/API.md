@@ -216,8 +216,20 @@ Manage exporters/notifiers and org/server settings; writes require
 
 ### Security view — `/api/v1/servers/{id}/security`
 
-Read-only findings (SSH exposed, public DB port, weak/expired TLS, Docker exposure,
-unexpected listeners). **Reports only — never changes** security configuration.
+- `GET` returns `categories`, `checks` and the `latest` scan. Without one, the server
+  itself is checked on the spot; the websites are not.
+- `POST /scan` with `{"mode":"full"}` starts a scan and returns `scan_id`;
+  `GET /scan/{scan_id}` reports its progress.
+
+Each finding is one problem with everything it was seen on in `affected`, whether it is
+`certain`, what to do in `recommendation` and, where possible, a `fix` to paste
+(`where`, `code`, `shell`, `check`). A check that had nothing to look at is `skipped`
+with a reason in `note`; it never counts as passed. **Reports only — never changes** anything.
+
+### Preferences — `/api/v1/account/preferences`
+
+How the signed-in person set up their dashboard, the same on every device. `GET` returns
+an object; `PATCH` merges changes in, and `null` removes a key.
 
 ### SSH console — `/api/v1/servers/{id}/ssh`
 

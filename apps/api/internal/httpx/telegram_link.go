@@ -253,21 +253,22 @@ func (t *telegramService) onMembership(ctx context.Context, m *telegram.MemberUp
 	if len(t.linksTo(m.Chat.ID)) > 0 || !t.mayHint(m.Chat.ID) {
 		return
 	}
-	t.say(ctx, m.Chat.ID, t.nextStep(m.Chat.Type))
+	t.sayScreen(ctx, m.Chat.ID, t.nextStep(m.Chat.Type))
 }
 
 // nextStep tells a chat the bot was just added to how to finish.
-func (t *telegramService) nextStep(chatType string) string {
+func (t *telegramService) nextStep(chatType string) screen {
 	where := "Post the code here in the channel"
 	if chatType != "channel" {
 		// In a group, Telegram only shows a bot the messages addressed to it.
 		where = "Send <code>/start</code> followed by the code, here in the group"
 	}
-	return "👋 <b>One step left</b>\nThis chat is not connected to Pulse yet.\n\n" +
-		"1. Open Pulse and go to <b>Alerts</b>\n" +
-		"2. Choose <b>Connect Telegram</b> and copy the code\n" +
-		"3. " + where +
-		t.s.dashboardLink("Open Pulse alerts", "/app/alerts")
+	return screen{
+		text: "👋 <b>One step left</b>\nThis chat is not connected to Pulse yet.\n\n" +
+			"1. Get a code in Pulse, under <b>Alerts</b>\n" +
+			"2. " + where,
+		rows: t.s.linkRow("🔑 Get the code", "/app/alerts", telegram.Primary),
+	}
 }
 
 func (t *telegramService) onMessage(ctx context.Context, m *telegram.Message) {
@@ -287,37 +288,45 @@ func (t *telegramService) onMessage(ctx context.Context, m *telegram.Message) {
 	}
 
 	links := t.linksTo(m.Chat.ID)
+	orgs := t.orgsFor(m.Chat.ID, m.Chat.Type == "private")
 	command, _, _ := strings.Cut(text, " ")
 	command, _, _ = strings.Cut(command, "@")
 	switch {
-	case command == "/STATUS" && len(links) > 0:
+	case (command == "/STATUS" || command == "/ALERTS") && len(orgs) > 0:
 		if !t.mayHint(m.Chat.ID) {
 			return
 		}
-		for i := range links {
-			_ = t.s.evaluateAlerts(links[i].OrgID)
-			_ = t.send(ctx, &links[i], t.s.statusMessage(links[i].OrgID, time.Now().UTC()))
+		sc := t.statusScreen(orgs, m.Chat.Type == "private")
+		if command == "/ALERTS" {
+			sc = t.alertsScreen(orgs, m.Chat.Type == "private")
 		}
-	case len(links) > 0:
-		// Connected: stay out of the conversation, except one on one.
-		if m.Chat.Type == "private" && t.mayHint(m.Chat.ID) {
-			t.say(ctx, m.Chat.ID, "This chat is connected to Pulse. Send /status for the latest numbers.")
-		}
-	case strings.Contains(text, "PULSE-"):
+		t.sayScreen(ctx, m.Chat.ID, sc)
+	case strings.Contains(text, "PULSE-") && len(links) == 0:
 		if t.mayHint(m.Chat.ID) {
-			t.say(ctx, m.Chat.ID, "That code has expired or was already used. Get a new one in Pulse: <b>Alerts</b>, then <b>Connect Telegram</b>."+
-				t.s.dashboardLink("Open Pulse alerts", "/app/alerts"))
+			t.sayScreen(ctx, m.Chat.ID, screen{
+				text: "⌛ <b>That code no longer works</b>\nIt has expired or was already used.",
+				rows: t.s.linkRow("🔑 Get a new one", "/app/alerts", telegram.Primary),
+			})
 		}
-	case m.Chat.Type == "private" || command == "/START" || command == "/STATUS":
+	case m.Chat.Type == "private":
 		if !t.mayHint(m.Chat.ID) {
 			return
 		}
-		if m.Chat.Type != "private" {
-			t.say(ctx, m.Chat.ID, t.nextStep(m.Chat.Type))
+		if len(orgs) == 0 && command != "/HELP" {
+			t.hello(ctx, m.Chat.ID)
 			return
 		}
-		t.say(ctx, m.Chat.ID, "👋 I post your Pulse alerts and server status to Telegram.\n\nTo connect me, open Pulse, go to <b>Alerts</b> and choose <b>Connect Telegram</b>. It brings you back here."+
-			t.s.dashboardLink("Open Pulse alerts", "/app/alerts"))
+		sc := t.homeScreen(orgs, m.Chat.ID)
+		if command == "/HELP" {
+			sc = t.helpScreen(orgs)
+		}
+		t.sayScreen(ctx, m.Chat.ID, sc)
+	case len(links) > 0:
+		// Connected: stay out of the conversation.
+	case command == "/START" || command == "/STATUS" || command == "/ALERTS":
+		if t.mayHint(m.Chat.ID) {
+			t.sayScreen(ctx, m.Chat.ID, t.nextStep(m.Chat.Type))
+		}
 	}
 }
 
@@ -330,7 +339,7 @@ func (t *telegramService) askWhere(ctx context.Context, chatID int64, p *pending
 	var buttons []telegram.Button
 	for _, a := range t.addedBy(p.UserID) {
 		if a.CanPost {
-			buttons = append(buttons, telegram.Button{Text: "✅ Use " + a.Chat.DisplayName(), Data: "use:" + strconv.FormatInt(a.Chat.ID, 10)})
+			buttons = append(buttons, telegram.Button{Text: "✅ Use " + a.Chat.DisplayName(), Style: telegram.Success, Data: "use:" + strconv.FormatInt(a.Chat.ID, 10)})
 		}
 	}
 	buttons = append(buttons,
@@ -338,14 +347,18 @@ func (t *telegramService) askWhere(ctx context.Context, chatID int64, p *pending
 		telegram.Button{Text: "👥 Add me to a group", URL: addToGroupURL(bot.Username, p.Code)},
 		telegram.Button{Text: "💬 Send everything here", Data: "use:" + strconv.FormatInt(chatID, 10)},
 	)
-	t.say(ctx, chatID, "👋 <b>Where should I send alerts and status reports?</b>\n\n"+
-		"Pick one below. I connect the chat as soon as you add me.\n\n"+
-		"Already added me? Post this code in that chat:\n<code>"+p.Code+"</code>", buttons...)
+	t.say(ctx, chatID, "📍 <b>Where should I send alerts and reports?</b>\n\n"+
+		"Pick one. I connect it as soon as you add me.\n\n"+
+		"<i>Already added me? Post this code there:</i>\n<code>"+p.Code+"</code>", buttons...)
 }
 
 func (t *telegramService) onButton(ctx context.Context, c *telegram.Callback) {
 	if strings.HasPrefix(c.Data, "rt:") {
 		t.onRoutineButton(ctx, c)
+		return
+	}
+	if strings.HasPrefix(c.Data, "m:") {
+		t.onMenuButton(ctx, c)
 		return
 	}
 	id, err := strconv.ParseInt(strings.TrimPrefix(c.Data, "use:"), 10, 64)
@@ -393,38 +406,51 @@ func (t *telegramService) connect(ctx context.Context, orgID string, p *pendingL
 		return
 	}
 	t.s.audit.Record(orgID, p.Actor, "telegram.connect", "success", "", map[string]any{"chat": link.ChatTitle})
-	if t.send(ctx, link, t.welcome(link)) == nil {
-		_ = t.send(ctx, link, t.s.statusMessage(orgID, now))
+	text, rows := t.welcome(link)
+	err := t.client.SendBanner(ctx, link.ChatID, text, rows)
+	if err != nil {
+		// Without the picture then; this also records what is wrong, if anything.
+		err = t.send(ctx, link, text, rows)
+	}
+	if err == nil {
+		_ = t.send(ctx, link, t.s.statusMessage(orgID, now), t.statusRows(chat.Type == "private"))
 	}
 }
 
-func (t *telegramService) welcome(l *model.TelegramLink) string {
+func (t *telegramService) welcome(l *model.TelegramLink) (string, [][]telegram.Button) {
 	var b strings.Builder
-	b.WriteString("✅ <b>Connected to Pulse</b>\n\nWhat you'll get here:")
+	b.WriteString("✅ <b>Connected to Pulse</b>\n")
 	if l.Settings.AlertsEnabled {
-		b.WriteString("\n• A message when an alert fires")
+		b.WriteString("\n🚨 A message when an alert fires")
 		if l.Settings.NotifyRecovery {
-			b.WriteString(", and another when it clears")
+			b.WriteString(", and when it clears")
 		}
 	}
 	at := fmt.Sprintf("%02d:%02d UTC", l.Settings.StatusMinuteUTC/60, l.Settings.StatusMinuteUTC%60)
 	switch every := l.Settings.StatusEveryHours; every {
 	case 0:
 	case 1:
-		b.WriteString("\n• A status report every hour")
+		b.WriteString("\n📊 A status report every hour")
 	case 24:
-		b.WriteString("\n• A status report every day at " + at)
+		b.WriteString("\n📊 A status report every day at " + at)
 	default:
-		fmt.Fprintf(&b, "\n• A status report every %d hours", every)
+		fmt.Fprintf(&b, "\n📊 A status report every %d hours", every)
 	}
-	b.WriteString("\n• The latest numbers whenever you send /status")
+	rows := t.s.linkRow("⚙️ Change what I send", "/app/alerts", "")
 	if rules, err := t.s.store.ListAlerts(l.OrgID); err == nil && len(rules) == 0 {
-		b.WriteString("\n\n<b>Next:</b> you have no alert rules yet, so nothing can fire. Define one in Pulse, for example CPU above 90%.")
+		b.WriteString("\n\nThere are no alert rules yet, so nothing can fire. Add one, for example CPU above 90%.")
+		rows = t.s.linkRow("➕ Add an alert rule", "/app/alerts", telegram.Primary)
 	}
-	return b.String() + t.s.dashboardLink("Alerts and settings", "/app/alerts")
+	return b.String(), rows
 }
 
 // --- small helpers ---
+
+func (t *telegramService) sayScreen(ctx context.Context, chatID int64, sc screen) {
+	if _, err := t.client.Send(ctx, chatID, sc.text, sc.rows); err != nil {
+		t.s.logger.Warn("telegram: could not reply", "error", err)
+	}
+}
 
 // say sends a message that is not a delivery to a linked chat.
 func (t *telegramService) say(ctx context.Context, chatID int64, text string, buttons ...telegram.Button) {

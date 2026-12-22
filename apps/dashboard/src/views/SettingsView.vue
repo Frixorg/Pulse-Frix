@@ -424,7 +424,7 @@ async function changePassword() {
       <ul class="rows">
         <li><div><b>Reduce motion</b><span>Turns off animations in the dashboard</span></div><ToggleSwitch v-model="calm" label="Reduce motion" /></li>
       </ul>
-      <p class="hint">Saved in this browser.</p>
+      <p class="hint">The theme follows your account. Reduced motion stays on this device.</p>
     </section>
 
     <!-- Activity -->

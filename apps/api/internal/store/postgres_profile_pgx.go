@@ -76,6 +76,36 @@ func (p *Postgres) ListSessionsForUser(orgID, userID string) ([]model.Session, e
 	return out, rows.Err()
 }
 
+func (p *Postgres) GetPreferences(userID string) (Preferences, error) {
+	out := Preferences{}
+	var raw []byte
+	err := p.db.QueryRow(`SELECT doc FROM user_preferences WHERE user_id=$1`, userID).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return out, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return out, json.Unmarshal(raw, &out)
+}
+
+func (p *Postgres) PatchPreferences(userID string, change Preferences) error {
+	raw, err := json.Marshal(change)
+	if err != nil {
+		return err
+	}
+	// One statement, so two devices saving at once cannot lose each other's
+	// change. Only top-level nulls remove a key.
+	_, err = p.db.Exec(`
+		INSERT INTO user_preferences AS u(user_id,doc,updated_at)
+		SELECT $1, COALESCE(jsonb_object_agg(key,value) FILTER (WHERE value<>'null'::jsonb),'{}'), now()
+		FROM jsonb_each($2::jsonb)
+		ON CONFLICT (user_id) DO UPDATE SET
+			doc=(u.doc - ARRAY(SELECT key FROM jsonb_each($2::jsonb))) || EXCLUDED.doc, updated_at=now()`,
+		userID, string(raw))
+	return err
+}
+
 // --- telegram ---
 
 type rowScanner interface{ Scan(dest ...any) error }
@@ -159,4 +189,20 @@ func (p *Postgres) ListTelegramLinks() ([]model.TelegramLink, error) {
 		out = append(out, *l)
 	}
 	return out, rows.Err()
+}
+
+func (p *Postgres) GetState(key string) (string, error) {
+	var v string
+	err := p.db.QueryRow(`SELECT value FROM app_state WHERE key=$1`, key).Scan(&v)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return v, err
+}
+
+func (p *Postgres) SetState(key, value string) error {
+	_, err := p.db.Exec(`
+		INSERT INTO app_state(key,value) VALUES($1,$2)
+		ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value, updated_at=now()`, key, value)
+	return err
 }

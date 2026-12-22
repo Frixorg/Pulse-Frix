@@ -31,6 +31,25 @@ func homePath(dir string) string {
 	return `"$HOME"/` + shQuote(path.Clean(dir))
 }
 
+// safePull makes a plain `git pull` in a step carry on over local changes, most
+// often a script somebody made executable on the server. Git sets them aside,
+// updates, and puts them back. When they clash with the update, they stay in
+// git's stash, the folder is left on the clean new version, and the step fails:
+// deploying a file full of conflict markers is worse than not deploying.
+const safePull = `git() {
+  [ "$1" = pull ] || { command git "$@"; return; }
+  command git -c merge.autoStash=true -c rebase.autoStash=true "$@" || return
+  clash=$(command git diff --name-only --diff-filter=U 2>/dev/null)
+  [ -n "$clash" ] || return 0
+  command git stash list -1 | grep -q autostash || return 1
+  command git reset -q --hard
+  echo "error: changes made on this server clash with the update:" $clash
+  echo "They are saved. To see them: git stash show -p"
+  echo "To deploy without them, run the routine again."
+  return 1
+}
+`
+
 // launchScript writes the run's files and starts it detached.
 func launchScript(run *model.RoutineRun) string {
 	var b strings.Builder
@@ -38,7 +57,7 @@ func launchScript(run *model.RoutineRun) string {
 	b.WriteString("[ -e \"$D/pid\" ] && exit 0\nmkdir -p \"$D\" || exit 3\n")
 	for i, s := range run.Steps {
 		// A step stops at its first failing line, like the routine itself.
-		body := "cd " + homePath(run.Dir) + " || exit 1\nset -e\n" + s.Run + "\n"
+		body := "cd " + homePath(run.Dir) + " || exit 1\n" + safePull + "set -e\n" + s.Run + "\n"
 		fmt.Fprintf(&b, "printf '%%s' %s > \"$D/%d.sh\" || exit 3\n", shQuote(body), i)
 	}
 	// A login shell, because that is where tools like nvm and pnpm are set up.

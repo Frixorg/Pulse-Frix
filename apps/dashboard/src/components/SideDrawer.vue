@@ -83,7 +83,7 @@ h2 {
   margin: 0;
   font-size: 17px;
   font-weight: 700;
-  word-break: break-all;
+  overflow-wrap: anywhere;
 }
 header button {
   display: grid;

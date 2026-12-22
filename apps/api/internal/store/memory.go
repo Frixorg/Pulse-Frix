@@ -34,8 +34,10 @@ type Memory struct {
 	alerts      map[string]*model.Alert           // id -> alert
 	instances   map[string]*model.AlertInstance   // id -> instance
 	identities  map[string][]model.Identity       // userID -> linked providers
-	telegram    map[string]json.RawMessage        // orgID -> link
-	routines    map[string]json.RawMessage        // see memory_routines.go
+	state       map[string]string
+	prefs       map[string]Preferences     // userID -> preferences
+	telegram    map[string]json.RawMessage // orgID -> link
+	routines    map[string]json.RawMessage // see memory_routines.go
 	runs        map[string]json.RawMessage
 	access      map[string]json.RawMessage
 	operators   map[string]json.RawMessage
@@ -64,6 +66,8 @@ func NewMemory() *Memory {
 		alerts:      map[string]*model.Alert{},
 		instances:   map[string]*model.AlertInstance{},
 		identities:  map[string][]model.Identity{},
+		state:       map[string]string{},
+		prefs:       map[string]Preferences{},
 		telegram:    map[string]json.RawMessage{},
 		routines:    map[string]json.RawMessage{},
 		runs:        map[string]json.RawMessage{},

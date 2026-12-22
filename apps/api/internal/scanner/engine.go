@@ -14,8 +14,8 @@ import (
 )
 
 const (
-	overallTimeout  = 3 * time.Minute
-	perCheckTimeout = 30 * time.Second
+	overallTimeout  = 4 * time.Minute
+	perCheckTimeout = 40 * time.Second
 	perReqTimeout   = 6 * time.Second
 	maxJobs         = 40 // retained job history before pruning oldest
 )
@@ -126,47 +126,45 @@ func Catalogue() []Check {
 	return out
 }
 
-// StartScan launches a scan in the background and returns its id immediately.
-func (m *Manager) StartScan(in *Input, mode string, cats []string) string {
-	if mode == "" {
-		mode = ModeFull
-	}
-	defs := selectChecks(mode, cats)
-
+func newJob(in *Input, mode string, defs []checkDef) *job {
 	checks := make([]Check, 0, len(defs))
 	for _, d := range defs {
 		c := d.meta
 		c.Status = StatusNotRun
 		checks = append(checks, c)
 	}
-	var targetURLs []string
+	var urls []string
 	for _, t := range in.Targets {
-		targetURLs = append(targetURLs, t.URL)
+		urls = append(urls, t.URL)
 	}
-
-	id := newScanID()
-	j := &job{st: ScanState{
-		ID:         id,
-		ServerID:   in.ServerID,
-		Status:     ScanQueued,
-		Mode:       mode,
-		Categories: cats,
-		Targets:    targetURLs,
-		Total:      len(defs),
-		StartedAt:  time.Now().UTC(),
-		Checks:     checks,
-		Findings:   []Finding{},
-		Logs:       []LogEntry{},
+	return &job{st: ScanState{
+		ID: newScanID(), ServerID: in.ServerID, Status: ScanQueued, Mode: mode, Targets: urls,
+		Total: len(defs), StartedAt: time.Now().UTC(), Checks: checks, Findings: []Finding{}, Logs: []LogEntry{},
 	}}
+}
 
+func (m *Manager) keep(j *job) {
 	m.mu.Lock()
-	m.jobs[id] = j
-	m.latest[in.ServerID] = id
-	m.order = append(m.order, id)
+	defer m.mu.Unlock()
+	m.jobs[j.st.ID] = j
+	m.latest[j.st.ServerID] = j.st.ID
+	m.order = append(m.order, j.st.ID)
 	m.prune()
-	m.mu.Unlock()
+}
 
+// StartScan launches a scan in the background and returns its id immediately.
+func (m *Manager) StartScan(in *Input, mode string, cats []string) string {
+	if mode == "" {
+		mode = ModeFull
+	}
+	defs := selectChecks(mode, cats)
+	j := newJob(in, mode, defs)
+	j.st.Categories = cats
+	m.keep(j)
 	in.httpClient = ssrf.SafeClient(perReqTimeout)
+	in.dial = ssrf.SafeDial(perReqTimeout)
+	in.live = mode != ModePassive
+	id := j.st.ID
 	go m.run(j, in, defs)
 	return id
 }
@@ -190,7 +188,7 @@ func (m *Manager) prune() {
 	}
 }
 
-// run executes the selected checks sequentially, updating job state live.
+// run executes the selected checks one after another, updating job state live.
 func (m *Manager) run(j *job, in *Input, defs []checkDef) {
 	ctx, cancel := context.WithTimeout(context.Background(), overallTimeout)
 	defer cancel()
@@ -198,39 +196,16 @@ func (m *Manager) run(j *job, in *Input, defs []checkDef) {
 	j.mu.Lock()
 	j.st.Status = ScanRunning
 	j.mu.Unlock()
-	j.log(LogInfo, "", fmt.Sprintf("Scan started · %d checks · %d target(s)", len(defs), len(in.Targets)))
+	j.log(LogInfo, "", fmt.Sprintf("Started: %d checks, %s", len(defs), plural(len(in.Targets), "site", "sites")))
 
-	for i := range defs {
-		d := defs[i]
-		start := time.Now()
-
+	for i, d := range defs {
 		j.mu.Lock()
 		j.st.Current = d.meta.Name
 		j.mu.Unlock()
-
-		// Active checks need at least one reachable public URL.
-		if d.meta.Kind == KindActive && len(in.Targets) == 0 {
-			j.finishCheck(d.meta.ID, StatusSkipped, 0, time.Since(start), "no public targets")
-			j.log(LogWarn, d.meta.ID, "Skipped "+d.meta.Name+" — no public URL discovered for this server")
-			j.advance(i, len(defs))
-			continue
-		}
-
-		j.log(LogInfo, d.meta.ID, "Running "+d.meta.Name)
-		count := m.runOne(ctx, j, d, in)
-
-		status := StatusPass
-		if count > 0 {
-			status = StatusIssues
-			j.log(LogWarn, d.meta.ID, fmt.Sprintf("%s: %d finding(s)", d.meta.Name, count))
-		} else {
-			j.log(LogSuccess, d.meta.ID, d.meta.Name+": clean")
-		}
-		j.finishCheck(d.meta.ID, status, count, time.Since(start), "")
+		m.runOne(ctx, j, d, in)
 		j.advance(i, len(defs))
 	}
 
-	// Sort findings by severity for stable, useful display.
 	j.mu.Lock()
 	sort.SliceStable(j.st.Findings, func(a, b int) bool {
 		return severityRank(j.st.Findings[a].Severity) < severityRank(j.st.Findings[b].Severity)
@@ -242,20 +217,47 @@ func (m *Manager) run(j *job, in *Input, defs []checkDef) {
 	j.st.Progress = 1
 	total := len(j.st.Findings)
 	j.mu.Unlock()
-	j.log(LogSuccess, "", fmt.Sprintf("Scan complete · %d finding(s)", total))
+	j.log(LogSuccess, "", "Done: "+plural(total, "thing to look at", "things to look at"))
 }
 
-// runOne runs a single check with panic isolation and a per-check deadline,
-// returning the number of findings it produced.
-func (m *Manager) runOne(parent context.Context, j *job, d checkDef, in *Input) (count int) {
+// runOne runs a single check with panic isolation and its own deadline, and
+// records how it went. A check that found nothing to look at, or ran out of
+// time, is never reported as passed.
+func (m *Manager) runOne(parent context.Context, j *job, d checkDef, in *Input) {
 	ctx, cancel := context.WithTimeout(parent, perCheckTimeout)
 	defer cancel()
+	start := time.Now()
+	count, seen := 0, 0
+
+	defer func() {
+		if r := recover(); r != nil {
+			m.logger.Error("security check panicked", "check", d.meta.ID, "recover", r)
+			j.log(LogError, d.meta.ID, "This check failed on Pulse's side")
+			j.finishCheck(d.meta.ID, StatusError, count, time.Since(start), "", "This check failed on Pulse's side")
+			return
+		}
+		scope := ""
+		if d.unit != "" && seen > 0 {
+			scope = plural(seen, d.unit, d.unit+"s")
+		}
+		switch {
+		case count > 0:
+			j.log(LogWarn, d.meta.ID, d.meta.Name+": "+plural(count, "finding", "findings"))
+			j.finishCheck(d.meta.ID, StatusIssues, count, time.Since(start), scope, "")
+		case ctx.Err() != nil:
+			j.log(LogWarn, d.meta.ID, d.meta.Name+": ran out of time")
+			j.finishCheck(d.meta.ID, StatusError, 0, time.Since(start), scope, "Ran out of time")
+		case seen == 0:
+			j.log(LogInfo, d.meta.ID, d.meta.Name+": "+d.none)
+			j.finishCheck(d.meta.ID, StatusSkipped, 0, time.Since(start), "", d.none)
+		default:
+			j.log(LogSuccess, d.meta.ID, d.meta.Name+": fine, "+scope)
+			j.finishCheck(d.meta.ID, StatusPass, 0, time.Since(start), scope, "")
+		}
+	}()
 
 	emit := func(f Finding) {
-		f.CheckID = d.meta.ID
-		if f.Category == "" {
-			f.Category = d.meta.Category
-		}
+		f.CheckID, f.Category = d.meta.ID, d.meta.Category
 		if f.OWASP == "" {
 			f.OWASP = d.meta.OWASP
 		}
@@ -264,18 +266,10 @@ func (m *Manager) runOne(parent context.Context, j *job, d checkDef, in *Input) 
 		j.mu.Unlock()
 		count++
 	}
-	logf := func(level, msg string) { j.log(level, d.meta.ID, msg) }
-
-	defer func() {
-		if r := recover(); r != nil {
-			m.logger.Error("security check panicked", "check", d.meta.ID, "recover", r)
-			j.log(LogError, d.meta.ID, fmt.Sprintf("Check errored: %v", r))
-			j.setCheckError(d.meta.ID)
-		}
-	}()
-
-	d.run(ctx, in, emit, logf)
-	return count
+	if d.meta.Kind == KindActive && len(in.Targets) == 0 {
+		return
+	}
+	seen = d.run(ctx, in, emit, func(level, msg string) { j.log(level, d.meta.ID, msg) })
 }
 
 func (j *job) advance(i, total int) {
@@ -287,27 +281,14 @@ func (j *job) advance(i, total int) {
 	j.mu.Unlock()
 }
 
-func (j *job) finishCheck(id, status string, count int, dur time.Duration, note string) {
+func (j *job) finishCheck(id, status string, count int, dur time.Duration, scope, note string) {
 	j.mu.Lock()
 	for k := range j.st.Checks {
 		if j.st.Checks[k].ID == id {
 			j.st.Checks[k].Status = status
 			j.st.Checks[k].Count = count
 			j.st.Checks[k].DurationMS = dur.Milliseconds()
-			if note != "" {
-				j.st.Checks[k].Note = note
-			}
-			break
-		}
-	}
-	j.mu.Unlock()
-}
-
-func (j *job) setCheckError(id string) {
-	j.mu.Lock()
-	for k := range j.st.Checks {
-		if j.st.Checks[k].ID == id {
-			j.st.Checks[k].Status = StatusError
+			j.st.Checks[k].Scope, j.st.Checks[k].Note = scope, note
 			break
 		}
 	}
@@ -345,46 +326,8 @@ func (m *Manager) Latest(serverID string) (ScanState, bool) {
 // first load without waiting for an active scan.
 func (m *Manager) RunPassiveSync(in *Input) ScanState {
 	defs := selectChecks(ModePassive, nil)
-	checks := make([]Check, 0, len(defs))
-	for _, d := range defs {
-		c := d.meta
-		c.Status = StatusNotRun
-		checks = append(checks, c)
-	}
-	id := newScanID()
-	j := &job{st: ScanState{
-		ID: id, ServerID: in.ServerID, Status: ScanRunning, Mode: ModePassive,
-		Total: len(defs), StartedAt: time.Now().UTC(), Checks: checks,
-		Findings: []Finding{}, Logs: []LogEntry{},
-	}}
-
-	ctx := context.Background()
-	for i := range defs {
-		d := defs[i]
-		start := time.Now()
-		count := m.runOne(ctx, j, d, in)
-		status := StatusPass
-		if count > 0 {
-			status = StatusIssues
-		}
-		j.finishCheck(d.meta.ID, status, count, time.Since(start), "")
-		j.advance(i, len(defs))
-	}
-	j.mu.Lock()
-	sort.SliceStable(j.st.Findings, func(a, b int) bool {
-		return severityRank(j.st.Findings[a].Severity) < severityRank(j.st.Findings[b].Severity)
-	})
-	now := time.Now().UTC()
-	j.st.FinishedAt = &now
-	j.st.Status = ScanDone
-	j.st.Progress = 1
-	j.mu.Unlock()
-
-	m.mu.Lock()
-	m.jobs[id] = j
-	m.latest[in.ServerID] = id
-	m.order = append(m.order, id)
-	m.prune()
-	m.mu.Unlock()
+	j := newJob(in, ModePassive, defs)
+	m.run(j, in, defs)
+	m.keep(j)
 	return j.snapshot()
 }

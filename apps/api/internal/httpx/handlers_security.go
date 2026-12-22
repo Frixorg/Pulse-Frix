@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/frix-me/pulse/api/internal/model"
 	"github.com/frix-me/pulse/api/internal/scanner"
 	"github.com/frix-me/pulse/api/internal/ssrf"
 )
@@ -22,6 +23,8 @@ func buildScanInput(serverID string, snap *agentSnapshot) *scanner.Input {
 			Status:     r.Status,
 			Health:     r.Health,
 			Attributes: r.Attributes,
+			Volumes:    r.Volumes,
+			Labels:     r.Labels,
 		}
 		for _, p := range r.Ports {
 			res.Ports = append(res.Ports, scanner.Port{
@@ -41,7 +44,7 @@ func buildScanInput(serverID string, snap *agentSnapshot) *scanner.Input {
 		}
 	}
 	seen := map[string]bool{}
-	const maxTargets = 6
+	const maxTargets = 24
 	for _, vh := range snap.Resources {
 		switch vh.Type {
 		case "nginx_vhost", "caddy_site", "apache_vhost", "traefik_router":
@@ -62,12 +65,25 @@ func buildScanInput(serverID string, snap *agentSnapshot) *scanner.Input {
 				scheme = "https"
 			}
 			raw := scheme + "://" + fqdn
+			raw = strings.ToLower(raw)
 			// Only keep public, resolvable targets (SSRF guard is authoritative).
 			if _, err := ssrf.Validate(raw); err != nil {
 				continue
 			}
 			in.Targets = append(in.Targets, scanner.Target{URL: raw, FQDN: fqdn, TLS: scheme == "https"})
 		}
+	}
+	return in
+}
+
+// scanInput is buildScanInput plus what lives outside the snapshot.
+func (s *Server) scanInput(orgID string, srv *model.Server, snap *agentSnapshot) *scanner.Input {
+	in := buildScanInput(srv.ServerID, snap)
+	var mem struct {
+		Total float64 `json:"mem_total_bytes"`
+	}
+	if raw, err := s.store.GetMetrics(orgID, srv.ServerID); err == nil && json.Unmarshal(raw, &mem) == nil {
+		in.HostMemory = mem.Total
 	}
 	return in
 }
@@ -95,7 +111,7 @@ func (s *Server) handleSecurity(w http.ResponseWriter, r *http.Request) {
 	if latest, ok := s.sec.Latest(srv.ServerID); ok {
 		audit.Latest = &latest
 	} else {
-		st := s.sec.RunPassiveSync(buildScanInput(srv.ServerID, snap))
+		st := s.sec.RunPassiveSync(s.scanInput(p.OrgID, srv, snap))
 		audit.Latest = &st
 	}
 	JSON(w, http.StatusOK, audit)
@@ -131,7 +147,7 @@ func (s *Server) handleSecurityScanStart(w http.ResponseWriter, r *http.Request)
 		req.Mode = scanner.ModeFull
 	}
 
-	id := s.sec.StartScan(buildScanInput(srv.ServerID, snap), req.Mode, req.Categories)
+	id := s.sec.StartScan(s.scanInput(p.OrgID, srv, snap), req.Mode, req.Categories)
 	s.audit.Record(p.OrgID, p.Email, "security.scan.start", "success", clientIP(r),
 		map[string]any{"mode": req.Mode, "scan_id": id, "server": srv.ID})
 	JSON(w, http.StatusAccepted, map[string]string{"scan_id": id})

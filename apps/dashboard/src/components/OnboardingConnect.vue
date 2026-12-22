@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { ref, onMounted, onBeforeUnmount } from "vue";
+import { computed, ref, onMounted, onBeforeUnmount } from "vue";
 import { api } from "@/api/client";
 import { useServersStore } from "@/stores/servers";
 import PageHeader from "@/components/PageHeader.vue";
+import CommandBlock from "@/components/CommandBlock.vue";
 import BrandMark from "@/components/BrandMark.vue";
 
 const servers = useServersStore();
@@ -18,14 +19,10 @@ let poll: number | undefined;
 const apiUrl = window.location.origin;
 const repo = "https://github.com/Frixorg/Pulse-Frix.git";
 
-function cloneCmd() {
-  return `git clone ${repo} pulse && cd pulse`;
-}
-function installCmd() {
-  const key = token.value || "<your-key>";
-  // Invoke via `bash` so it works even if the cloned file isn't marked +x.
-  return `sudo PULSE_API_URL=${apiUrl} bash installer/install.sh --mode cloud --enrollment-token ${key}`;
-}
+// Through `bash`, so it works even where the file is not marked executable.
+const commands = computed(
+  () => `git clone ${repo} pulse\ncd pulse\nsudo PULSE_API_URL=${apiUrl} \\\n  bash installer/install.sh --mode cloud \\\n  --enrollment-token ${token.value || "<your-key>"}`,
+);
 
 async function generate() {
   generating.value = true;
@@ -100,14 +97,7 @@ onBeforeUnmount(() => {
             <div class="font-medium">Run these on the VPS you want to monitor</div>
             <p class="text-sm text-muted mt-0.5">The agent dials out to {{ apiUrl }} — no inbound port is opened.</p>
 
-            <div class="code block mt-3" :class="{ ok: copiedId === 'clone' }" @click="copy(cloneCmd(), 'clone')">
-              <span class="code-prompt">$</span><span class="code-text">{{ cloneCmd() }}</span>
-              <span class="code-copy">{{ copiedId === 'clone' ? 'copied' : 'copy' }}</span>
-            </div>
-            <div class="code block mt-2" :class="{ ok: copiedId === 'install' }" @click="copy(installCmd(), 'install')">
-              <span class="code-prompt">$</span><span class="code-text">{{ installCmd() }}</span>
-              <span class="code-copy">{{ copiedId === 'install' ? 'copied' : 'copy' }}</span>
-            </div>
+            <CommandBlock class="mt-3" title="Your server" :code="commands" />
             <p class="text-xs text-muted mt-2">
               Requires Docker. The installer discovers your infrastructure read-only and shows a plan before it changes anything.
             </p>
@@ -158,8 +148,6 @@ onBeforeUnmount(() => {
 }
 .code:hover { border-color: var(--pulse-accent); }
 .code.ok { border-color: var(--pulse-healthy); }
-.code.block { align-items: flex-start; }
-.code-prompt { color: var(--pulse-accent); }
 .code-text { flex: 1; overflow-x: auto; white-space: pre; }
 .code-copy { font-size: 10px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--pulse-text-muted); }
 </style>

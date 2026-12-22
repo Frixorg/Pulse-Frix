@@ -16,59 +16,55 @@ public file on GitHub to see if there is a new version, which
 ## Install
 
 ```bash
-git clone https://github.com/frix-me/pulse.git
-cd pulse
-./installer/install.sh                 # or: ./installer/install.sh --mode local
+git clone https://github.com/Frixorg/Pulse-Frix.git
+cd Pulse-Frix
+sudo bash installer/install.sh
 ```
 
 The installer runs **Discover → Plan → Apply**. It prints a plan and asks for
 confirmation before creating anything. It picks a free dashboard port automatically
-(never assuming 3000/9090/9100 are free) and creates everything under `/opt/pulse`.
+(3210 or the next free one) and creates everything under `/opt/pulse`.
 
 ## With a domain
 
-```bash
-./installer/install.sh --mode local --domain monitor.example.com
-```
+1. Add a DNS `A` record for the domain that points at the server.
+2. Pass the domain to the installer:
 
-Pulse validates DNS and shows whether the domain resolves to this VPS's public IP.
-If Nginx already exists, Pulse **detects and analyses** it and, only with your
-explicit confirmation, generates a *previewed, validated, backed-up, reversible*
-server block — it never overwrites your Nginx config. Automatic TLS is gated behind
-`ENABLE_AUTO_TLS=false` by default.
+   ```bash
+   sudo bash installer/install.sh --domain monitor.example.com
+   ```
+
+3. Put a web server with HTTPS in front of port 3210. Pulse never edits your web
+   server, so the installer leaves this to you. With Caddy, this is all of it:
+
+   ```text
+   monitor.example.com {
+     reverse_proxy 127.0.0.1:3210
+   }
+   ```
+
+   Nginx also has to pass WebSockets on for the SSH console, see
+   [SSH_CONSOLE.md](./SSH_CONSOLE.md#reverse-proxies). The guide at `/docs/self-hosting`
+   on your dashboard writes the whole file for your domain.
 
 ## Signing in for the first time
 
-A self-hosted deployment has no marketing site: `/` goes straight to `/app`,
-which the router resolves to the dashboard when you are signed in and to
-`/login` when you are not. The landing-page chunks are not even built into the
-image — the SPA is compiled with `IS_SELF_HOSTED=true` (equivalently
-`APP_MODE=self_hosted`, or the `PULSE_MODE=local` this stack already sets), and
-Vite drops the marketing branch and its dynamic imports at build time.
+The installer prints an email and a password once, at the end. Use them on the
+sign-in page of your dashboard, then change them under **Settings → Security**.
 
-There are two ways to create the administrator account; pick one.
+To choose them yourself, set both before the first start:
 
-**Environment (the installer's path).** Set both in `.env` before the first
-start:
-
-```bash
+```ini
 ADMIN_EMAIL=you@example.com
 ADMIN_PASSWORD=<at least 12 characters>
 ```
 
-The owner is seeded on start-up and `/setup` never opens. A weak or too-short
-password is refused with a clear log line rather than silently accepted.
-`PULSE_BOOTSTRAP_EMAIL` / `PULSE_BOOTSTRAP_PASSWORD` still work as the older
-names for the same thing.
+With both left empty, the dashboard asks you to create the account in the browser
+the first time you open it. That page closes for good once an account exists.
+`PULSE_SETUP_WIZARD=false` removes it.
 
-**Onboarding wizard.** Leave both unset and open the dashboard: the first boot
-lands on `/setup`, where you create the account in the browser and are signed in
-immediately. The endpoint closes permanently once any account exists, so it can
-never be used to add a second owner. Set `PULSE_SETUP_WIZARD=false` to remove it
-and require the environment variables.
-
-Either way the password is hashed with PBKDF2-HMAC-SHA256 (210,000 iterations,
-per-password salt) and never logged.
+Passwords are stored hashed (PBKDF2-HMAC-SHA256, 210,000 iterations, a salt for
+each one) and never logged.
 
 ## Changing your email or password
 
@@ -81,9 +77,9 @@ the same response. Both changes are written to the audit log.
 ## After install
 
 ```bash
-pulse doctor      # environment + health checks
-pulse status      # what Pulse is running
-pulse discover    # re-run discovery
+docker exec pulse-agent pulse doctor      # environment + health checks
+docker exec pulse-agent pulse status      # what Pulse is running
+docker exec pulse-agent pulse discover    # re-run discovery
 ```
 
 The final install report ends with the line that matters most:

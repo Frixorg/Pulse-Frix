@@ -1,0 +1,8 @@
+# The context is the whole repository; only these parts are needed, and an .env
+# at its root must never get into an image.
+*
+!docs
+!apps/dashboard
+apps/dashboard/node_modules
+apps/dashboard/dist
+**/.env*

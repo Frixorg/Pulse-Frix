@@ -93,7 +93,7 @@ async function submit() {
 
           <div class="or"><span></span>or<span></span></div>
 
-          <RouterLink v-if="!SELF_HOSTED" to="/self-hosted" class="host-btn">
+          <RouterLink v-if="!SELF_HOSTED" to="/docs/self-hosting" class="host-btn">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
               <rect x="3" y="4" width="18" height="8" rx="2" />
               <rect x="3" y="14" width="18" height="6" rx="2" />
@@ -112,7 +112,7 @@ async function submit() {
             <input v-model="password" type="password" autocomplete="current-password" class="fld" required />
             <button class="lime-btn" :disabled="busy">{{ busy ? "Signing in…" : "Sign in" }}</button>
           </form>
-          <RouterLink v-if="!SELF_HOSTED" to="/self-hosted" class="host-link">Setup guide</RouterLink>
+          <RouterLink v-if="!SELF_HOSTED" to="/docs/self-hosting" class="host-link">Setup guide</RouterLink>
         </template>
       </div>
 

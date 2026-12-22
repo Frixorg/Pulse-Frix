@@ -31,6 +31,10 @@ const error = ref("");
 
 const c = computed(() => summary.value?.counts);
 
+// Stays until they close it, so the first server's arrival can be seen.
+const connecting = ref(false);
+watch(() => servers.loaded && !servers.list.length, (none) => none && (connecting.value = true), { immediate: true });
+
 let inFlight = false;
 let timer: number | undefined;
 
@@ -124,7 +128,7 @@ watch(() => selected.value?.id, () => {
 <template>
   <div>
     <!-- Only an account that really has no servers is told to install one. -->
-    <OnboardingConnect v-if="!selected && servers.loaded" />
+    <OnboardingConnect v-if="connecting" @done="connecting = false" />
     <EmptyState v-else-if="!selected && servers.error" title="Could not load your servers" message="They are still connected to your account. Pulse keeps trying.">
       <button type="button" class="btn btn-glass" :disabled="servers.loading" @click="servers.load()">Try again</button>
     </EmptyState>

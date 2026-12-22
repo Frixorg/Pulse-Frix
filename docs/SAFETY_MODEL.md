@@ -169,7 +169,7 @@ Every install writes an immutable manifest of what it created:
 }
 ```
 
-Rollback and `pulse uninstall` remove **only** resources in this manifest. Pulse
+Rollback and `installer/uninstall.sh` remove **only** resources in this manifest. Pulse
 never performs broad cleanup and never deletes existing infrastructure.
 
 ---
@@ -189,12 +189,12 @@ manifest.
 ## The SSH console and routines — the explicit exceptions
 
 The dashboard's **SSH** tab opens a real terminal on a server. It and
-[routines](#routines) are the only features in Pulse that can change one, so
+[routines](#routines), with [updates](#updates) of Pulse itself, are the only features in Pulse that can change one, so
 they are fenced off rather than folded into the observability path:
 
-- It is **inert without credentials**. The console has no standing access to any
-  host: every session is opened with an SSH password or key the operator types
-  in at that moment, and nothing is stored afterwards. A deployment that wants
+- It is **inert without credentials**. A session is opened with an SSH password or
+  key the operator types in, or with the key they let Pulse set up and save. A
+  deployment that wants
   the terminal gone sets `PULSE_SSH_CONSOLE=false`, or builds with
   `-tags nosshconsole` to leave the SSH client out of the binary altogether.
 - It requires the `ssh.exec` permission — owners and admins only. No
@@ -204,8 +204,9 @@ they are fenced off rather than folded into the observability path:
   control plane, so Golden Rule 7 below is untouched: it forbids the *agent*
   executing what the cloud tells it to, not an operator typing into their own
   terminal.
-- Credentials are typed per session, used for one dial, and never written to the
-  database, the logs or an audit record. The audit trail records who connected,
+- A typed password or key is used for one dial and never written to the database,
+  the logs or an audit record. A key that Pulse set up is stored encrypted, belongs
+  to one person, and **Forget** deletes it. The audit trail records who connected,
   to which host, and when.
 - Host keys are pinned per host in the browser; a changed key stops the
   connection until the operator explicitly accepts the new one.
@@ -222,6 +223,13 @@ Routines do need **standing access**, so it is off until someone connects a
 server for them. Pulse then keeps a key of its own for that server, encrypted,
 which **Disconnect** removes on both sides. Pulse never starts a routine by
 itself: there are no schedules and no triggers. See [ROUTINES.md](./ROUTINES.md).
+
+### Updates
+
+**Settings → Updates** replaces Pulse's own `pulse-*` containers when an owner or
+admin presses the button. It uses the same access as routines, saves a backup
+first and goes back if the new version does not start. See
+[UPDATES.md](./UPDATES.md).
 
 ---
 

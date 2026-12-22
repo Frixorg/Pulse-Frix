@@ -19,8 +19,6 @@ const publicRoutes: RouteRecordRaw[] = [];
 if (!__SELF_HOSTED__) {
   publicRoutes.push(
     { path: "/", name: "landing", component: () => import("@/views/LandingView.vue"), meta: { public: true } },
-    { path: "/self-hosted", name: "self-hosted", component: () => import("@/views/SelfHostedView.vue"), meta: { public: true } },
-    { path: "/welcome", name: "welcome", component: () => import("@/views/FirstRunView.vue"), meta: { public: true } },
   );
 } else {
   publicRoutes.push({ path: "/", name: "root", redirect: { name: "dashboard" } });
@@ -28,6 +26,18 @@ if (!__SELF_HOSTED__) {
 
 const routes: RouteRecordRaw[] = [
   ...publicRoutes,
+  {
+    path: "/docs",
+    component: () => import("@/layouts/DocsShell.vue"),
+    meta: { public: true },
+    children: [
+      { path: "", name: "docs", component: () => import("@/views/DocsView.vue") },
+      { path: ":slug", name: "doc", component: () => import("@/views/DocView.vue"), props: true },
+    ],
+  },
+  // Pages that became part of the docs.
+  { path: "/self-hosted", redirect: "/docs/self-hosting" },
+  { path: "/welcome", redirect: "/docs/self-hosting" },
   { path: "/login", name: "login", component: () => import("@/views/LoginView.vue"), meta: { public: true } },
   // First-boot admin provisioning. Reachable only while the control plane
   // reports that no account exists yet; the API enforces the same rule.
@@ -67,6 +77,12 @@ const routes: RouteRecordRaw[] = [
 export const router = createRouter({
   history: createWebHistory(),
   routes,
+  // Only the public pages scroll the window; the dashboard scrolls inside.
+  // DocView finds #anchors itself, once its text is there.
+  scrollBehavior: (to, from, saved) => {
+    if (saved) return new Promise((done) => setTimeout(() => done(saved), 80));
+    if (to.path !== from.path && !to.hash) return { top: 0 };
+  },
 });
 
 // Auth guard. Frontend guards are UX only; the API enforces authorization and

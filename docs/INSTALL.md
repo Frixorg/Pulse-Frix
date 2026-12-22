@@ -10,22 +10,13 @@ contract. It never blindly executes privileged operations.
 - Docker + Docker Compose (recommended)
 - root or sudo for the *apply* phase only (discovery is unprivileged)
 
-## Option A — clone (recommended)
+## Get it
 
 ```bash
 git clone https://github.com/Frixorg/Pulse-Frix.git
 cd Pulse-Frix
-./installer/install.sh
+sudo bash installer/install.sh
 ```
-
-## Option B — hosted convenience installer
-
-```bash
-curl -fsSL https://install.frix.me/install.sh | bash
-```
-
-The hosted script is checksum-pinned and still performs discovery, prints a plan,
-and asks for confirmation. It never runs privileged operations without your OK.
 
 ## What happens
 
@@ -55,7 +46,7 @@ DISCOVERY → PRECHECK → PLAN → BACKUP → INSTALL → VERIFY → COMPLETE
 ## Verifying
 
 ```bash
-pulse doctor
+docker exec pulse-agent pulse doctor
 ```
 
 ```text

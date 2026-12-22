@@ -64,6 +64,7 @@ const parts = [
     <header>
       <a class="brand" href="#main"><BrandMark motion="once" />PulseFrix</a>
       <nav>
+        <RouterLink class="gh" to="/docs">Docs</RouterLink>
         <a class="gh" :href="REPO">GitHub</a>
         <ThemeToggle :show-label="false" />
         <RouterLink class="btn line" :to="isAuthed ? '/app' : '/login'">{{ isAuthed ? "Dashboard" : "Sign in" }}</RouterLink>
@@ -109,7 +110,7 @@ const parts = [
         <dl>
           <div><dt>Shows its plan first</dt><dd>The installer lists every change it wants to make and waits for your yes.</dd></div>
           <div><dt>Leaves your services alone</dt><dd>No restarts, no edited configs, no firewall changes.</dd></div>
-          <div><dt>Acts only when you do</dt><dd>Deploy routines and the SSH console run when you start them, or when you schedule them.</dd></div>
+          <div><dt>Acts only when you do</dt><dd>Deploy routines and the SSH console run when you start them, never by themselves.</dd></div>
         </dl>
       </section>
 
@@ -126,7 +127,7 @@ const parts = [
             <h3>On your own server</h3>
             <p>The dashboard and all its data stay on your machine. Free and open source under GPL-3.0.</p>
             <CommandBlock :key="`o${typing}`" title="Your server" :code="own" :typed="typing" />
-            <a class="btn line" :href="`${REPO}/blob/main/docs/SELF_HOSTING.md`">Read the guide</a>
+            <RouterLink class="btn line" to="/docs/self-hosting">Read the guide</RouterLink>
           </article>
         </div>
       </section>
@@ -135,8 +136,8 @@ const parts = [
     <footer>
       <span class="brand"><BrandMark :size="20" motion="still" />PulseFrix</span>
       <a :href="REPO">Source code</a>
-      <a :href="`${REPO}/tree/main/docs`">Documentation</a>
-      <a :href="`${REPO}/blob/main/docs/SAFETY_MODEL.md`">How it stays safe</a>
+      <RouterLink to="/docs">Documentation</RouterLink>
+      <RouterLink to="/docs/safety-model">How it stays safe</RouterLink>
     </footer>
   </div>
 </template>

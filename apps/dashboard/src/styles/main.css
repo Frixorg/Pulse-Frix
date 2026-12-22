@@ -157,7 +157,7 @@ h4,
   }
 }
 
-/* Pulsing status dot next to the brand/title, everywhere it appears. */
+/* Pulsing status dot next to a title. */
 @keyframes pulse-dot {
   0%,
   100% {
@@ -169,12 +169,10 @@ h4,
     transform: scale(0.75);
   }
 }
-.brand-dot,
 .pulse-dot {
   animation: pulse-dot 2s ease-in-out infinite;
 }
 @media (prefers-reduced-motion: reduce) {
-  .brand-dot,
   .pulse-dot {
     animation: none;
   }

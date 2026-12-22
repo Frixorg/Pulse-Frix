@@ -5,6 +5,7 @@ import { useServersStore } from "@/stores/servers";
 import { useAuthStore } from "@/stores/auth";
 import UserAvatar from "@/components/UserAvatar.vue";
 import ThemeToggle from "@/components/ThemeToggle.vue";
+import BrandMark from "@/components/BrandMark.vue";
 
 defineProps<{ open?: boolean }>();
 
@@ -34,6 +35,11 @@ const visible = computed(() =>
   servers.list.length > 0 ? nav.filter((i) => !i.needs || auth.can(i.needs)) : nav.filter((i) => i.name === "dashboard"),
 );
 
+// The logo beats only while at least one server is reporting in.
+const live = computed(() =>
+  servers.list.some((s) => s.status === "HEALTHY" || s.status === "DEGRADED"),
+);
+
 const email = computed(() => auth.session?.email ?? "");
 const role = computed(() => auth.session?.role ?? "");
 // Telegram accounts have a name but no email address.
@@ -47,10 +53,10 @@ async function logout() {
 
 <template>
   <aside class="sidebar" :class="{ open }">
-    <div class="brand-row">
-      <span class="brand-dot"></span>
+    <RouterLink :to="{ name: 'dashboard' }" class="brand-row" aria-label="PulseFrix dashboard">
+      <BrandMark :motion="live ? 'beat' : 'once'" />
       <span class="brand-name">PulseFrix</span>
-    </div>
+    </RouterLink>
 
     <nav class="nav">
       <RouterLink
@@ -120,13 +126,9 @@ async function logout() {
   gap: 10px;
   padding: 0 18px;
   border-bottom: 1px solid var(--pulse-border);
-}
-.brand-dot {
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  background: var(--pulse-accent);
-  box-shadow: 0 0 12px var(--pulse-accent);
+  color: var(--pulse-text);
+  text-decoration: none;
+  flex-shrink: 0;
 }
 .brand-name {
   font-family: var(--pulse-font-display);

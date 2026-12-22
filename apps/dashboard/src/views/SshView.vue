@@ -12,6 +12,7 @@ import PageHeader from "@/components/PageHeader.vue";
 import EmptyState from "@/components/EmptyState.vue";
 import CheckBox from "@/components/CheckBox.vue";
 import PasswordField from "@/components/PasswordField.vue";
+import BrandMark from "@/components/BrandMark.vue";
 
 // Named so AppShell can keep this view alive: a live terminal must not be
 // torn down just because the operator looked at another page.
@@ -1157,7 +1158,7 @@ const isViewer = computed(() => caps.value?.enabled === true && caps.value?.can_
     />
 
     <div v-else-if="capsLoading" class="card gate">
-      <div class="spinner" aria-hidden="true"></div>
+      <BrandMark :size="28" motion="loading" />
       <span class="gate-text">Checking whether the console is available…</span>
     </div>
 
@@ -1445,7 +1446,7 @@ const isViewer = computed(() => caps.value?.enabled === true && caps.value?.can_
         <div class="screen">
           <div ref="termEl" class="xterm-host"></div>
           <div v-if="phase === 'connecting'" class="screen-overlay">
-            <div class="spinner" aria-hidden="true"></div>
+            <BrandMark :size="28" motion="loading" />
             <span>Opening a shell on {{ host }}…</span>
           </div>
         </div>
@@ -2221,14 +2222,6 @@ const isViewer = computed(() => caps.value?.enabled === true && caps.value?.can_
   font-size: 12.5px;
   color: var(--pulse-text-muted);
 }
-.spinner {
-  width: 24px;
-  height: 24px;
-  border-radius: 50%;
-  border: 2px solid var(--pulse-border);
-  border-top-color: var(--pulse-accent);
-  animation: ssh-spin 0.75s linear infinite;
-}
 .tofu {
   display: flex;
   align-items: center;
@@ -2250,11 +2243,6 @@ const isViewer = computed(() => caps.value?.enabled === true && caps.value?.can_
   color: var(--pulse-text);
   cursor: pointer;
 }
-@keyframes ssh-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
 @keyframes ssh-blink {
   0%,
   100% {
@@ -2265,9 +2253,6 @@ const isViewer = computed(() => caps.value?.enabled === true && caps.value?.can_
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .spinner {
-    animation-duration: 2.4s;
-  }
   .dot.connecting,
 .dot.reconnecting {
     animation: none;

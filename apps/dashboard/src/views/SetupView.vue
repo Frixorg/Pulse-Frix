@@ -4,6 +4,7 @@ import { useRouter } from "vue-router";
 import { useAuthStore } from "@/stores/auth";
 import { api, ApiError } from "@/api/client";
 import AtmosphereBg from "@/components/AtmosphereBg.vue";
+import BrandMark from "@/components/BrandMark.vue";
 
 // First-boot onboarding. Reached only while the API reports needs_setup, which
 // is true exactly when no account exists and ADMIN_EMAIL/ADMIN_PASSWORD were
@@ -68,7 +69,7 @@ async function submit() {
     <AtmosphereBg />
     <div class="setup-in">
       <div class="brand">
-        <span class="brand-dot"></span>
+        <BrandMark :size="28" motion="beat" />
         <span class="brand-name">PulseFrix</span>
       </div>
 
@@ -153,13 +154,6 @@ async function submit() {
   align-items: center;
   gap: 9px;
   margin-bottom: 20px;
-}
-.brand-dot {
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  background: var(--pulse-accent);
-  box-shadow: 0 0 12px var(--pulse-accent);
 }
 .brand-name {
   font-family: var(--pulse-font-display);

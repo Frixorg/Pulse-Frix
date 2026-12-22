@@ -1,5 +1,10 @@
 <div align="center">
 
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="./docs/brand/mark-horizon-light.svg">
+  <img src="./docs/brand/mark-horizon.svg" alt="" width="88" height="88">
+</picture>
+
 # PulseFrix
 
 ### Observe everything. Change nothing.

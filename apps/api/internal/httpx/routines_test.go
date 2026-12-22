@@ -165,6 +165,9 @@ func TestRoutineStopsAtFirstFailure(t *testing.T) {
 	if run.Status != model.RunFailed || run.Steps[0].Status != model.RunFailed || *run.Steps[0].ExitCode != 7 || run.Steps[1].Status != model.RunSkipped {
 		t.Fatalf("got %+v", run)
 	}
+	if !strings.HasSuffix(run.Error, "exit code 7, right after printing: broken") {
+		t.Errorf("message: %q", run.Error)
+	}
 	if _, err := os.Stat(filepath.Join(g.home, "ran")); err == nil {
 		t.Fatal("the step after a failure ran")
 	}

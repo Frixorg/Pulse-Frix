@@ -13,8 +13,8 @@ contract. It never blindly executes privileged operations.
 ## Option A — clone (recommended)
 
 ```bash
-git clone https://github.com/frix-me/pulse.git
-cd pulse
+git clone https://github.com/Frixorg/Pulse-Frix.git
+cd Pulse-Frix
 ./installer/install.sh
 ```
 

@@ -420,7 +420,7 @@ func (r *routineRunner) follow(l *liveRun) (status model.RunStatus, reason strin
 				case st.Dead:
 					return model.RunFailed, "It ended without a result. The server may have restarted, or something killed it."
 				default:
-					return model.RunFailed, fmt.Sprintf("“%s” failed with exit code %d.", run.Steps[step].Name, *st.Exit)
+					return model.RunFailed, exitMessage(l.snapshot().Steps[step], *st.Exit)
 				}
 			}
 			if more {
@@ -438,6 +438,16 @@ func (r *routineRunner) follow(l *liveRun) (status model.RunStatus, reason strin
 	}
 	_, _, _ = exec(cleanScript(run.ID))
 	return model.RunSuccess, ""
+}
+
+// exitMessage names the last line a failed step printed. A script under `set -e`
+// can stop without an error of its own, which looks as if Pulse cut it off.
+func exitMessage(st model.RunStep, code int) string {
+	msg := fmt.Sprintf("“%s” ended itself with exit code %d", st.Name, code)
+	if last := outputTail(st.Output, 1, 120); last != "" {
+		return msg + ", right after printing: " + last
+	}
+	return msg + " and printed nothing."
 }
 
 func (r *routineRunner) finishStep(l *liveRun, step int, exit *int) {

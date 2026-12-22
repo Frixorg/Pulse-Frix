@@ -21,7 +21,7 @@ const nav: { name: string; label: string; needs?: string }[] = [
   { name: "network", label: "Network" },
   { name: "storage", label: "Storage" },
   { name: "databases", label: "Databases" },
-  { name: "service-audit", label: "Service Audit" },
+  { name: "service-audit", label: "Cleanup" },
   { name: "logs", label: "Logs" },
   { name: "routines", label: "Routines", needs: "ssh.exec" },
   { name: "ssh", label: "SSH" },

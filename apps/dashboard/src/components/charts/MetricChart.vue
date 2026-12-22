@@ -14,6 +14,8 @@ const props = defineProps<{
   type?: "line" | "area" | "bar" | "gauge";
   names?: string[]; // legend names for multi-series
   loading?: boolean; // a fetch is in flight — show it instead of pretending
+  bare?: boolean; // no card or title: the page around it provides them
+  stacked?: boolean; // series are parts of one total
   loadingLabel?: string; // e.g. the range being fetched ("6h")
 }>();
 
@@ -113,6 +115,11 @@ function render() {
         base.areaStyle = { color: c, opacity: 0.1 };
       }
     }
+    if (props.stacked) {
+      base.stack = "total";
+      base.areaStyle = { color: c, opacity: 0.32 };
+      base.lineStyle = { width: 1.5, color: c };
+    }
     return base;
   });
 
@@ -138,6 +145,7 @@ function render() {
       },
       yAxis: {
         type: "value",
+        min: 0,
         splitLine: { lineStyle: { color: border, opacity: 0.4 } },
         axisLabel: { color: muted, formatter: axisFmt },
       },
@@ -172,8 +180,8 @@ const isEmpty = computed(() => !props.series.some((s) => s.points.length > 0));
 </script>
 
 <template>
-  <div class="card">
-    <div class="card-head">
+  <div :class="bare ? 'bare' : 'card'">
+    <div v-if="!bare" class="card-head">
       <div class="card-title mb-0">{{ title }}</div>
       <span v-if="loading" class="live-chip">
         <span class="live-dot"></span>
@@ -245,6 +253,14 @@ const isEmpty = computed(() => !props.series.some((s) => s.points.length > 0));
 }
 .chart-h {
   height: 12rem;
+}
+.bare .chart-h {
+  height: 19rem;
+}
+@media (max-width: 640px) {
+  .bare .chart-h {
+    height: 14rem;
+  }
 }
 .gauge-h {
   height: 10rem;

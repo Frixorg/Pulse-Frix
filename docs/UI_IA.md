@@ -16,7 +16,7 @@ Reference implementation: [`apps/dashboard`](../apps/dashboard).
 
 ```text
 Dashboard · Servers · Stack · Domains ·
-Network · Storage · Databases · Logs · Routines · SSH · Alerts · Metrics ·
+Network · Storage · Databases · Cleanup · Logs · Routines · SSH · Alerts · Metrics ·
 Security · Settings
 ```
 
@@ -40,6 +40,19 @@ Then live graphs (CPU, Memory, Network, Disk, Load) and a recent-events feed.
 
 OS/CPU/RAM/disk summary; health badge; usage bars; RX/TX. Time ranges: `1h, 6h,
 24h, 7d, 30d, custom`.
+
+## Metrics
+
+One sentence says whether anything is under pressure. Six tiles (CPU, memory,
+disk, network, disk activity, load) pick what the large chart shows. Below it:
+which containers use the most, how many days the disk lasts at this week's pace,
+and the busiest hours of the last seven days.
+
+## Cleanup
+
+What looks unused and how much space it holds, one row per thing, with how sure
+Pulse is. "I need this" hides a row in that browser. Pulse never removes
+anything itself.
 
 ## Service page
 

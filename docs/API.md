@@ -133,7 +133,7 @@ CRUD scoped to the caller's org; `user.manage` / `org.manage` required for write
 #### Service audit
 
 `GET /servers/{id}/service-audit` answers "what talks to what, and what is
-running that nothing needs?".
+running that nothing needs?". The dashboard shows it as the **Cleanup** page.
 
 The `relations` graph is built only from evidence already in the snapshot — a
 reverse-proxy upstream, a shared user-defined Docker network, a Compose project

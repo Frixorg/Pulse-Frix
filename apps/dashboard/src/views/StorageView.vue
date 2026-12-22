@@ -7,7 +7,7 @@ import type { Resource } from "@/api/types";
 import PageHeader from "@/components/PageHeader.vue";
 import EmptyState from "@/components/EmptyState.vue";
 import RefreshButton from "@/components/RefreshButton.vue";
-import DriveMap, { type DrivePart } from "@/components/storage/DriveMap.vue";
+import DiskBar, { type DiskPart } from "@/components/storage/DiskBar.vue";
 import ProjectBlocks from "@/components/storage/ProjectBlocks.vue";
 import { bytes } from "@/lib/format";
 import { num as maybe, str } from "@/lib/resources";
@@ -53,19 +53,19 @@ const writers = computed(() =>
 // not a useful name for it.
 const mainTitle = computed(() => (main.value?.name === "/" ? "System disk" : "Main disk"));
 const about = (r: Resource) => [str(r, "device").replace("/dev/", ""), str(r, "fstype"), bytes(num(r, "total_bytes"))].filter(Boolean).join(" · ");
-const parts = computed<DrivePart[]>(() => {
+const parts = computed<DiskPart[]>(() => {
   const used = main.value ? num(main.value, "used_bytes") : 0;
-  if (!docker.value) return [{ label: "Used", bytes: used, color: "#5b9df5" }];
+  if (!docker.value) return [{ label: "Used", bytes: used, slot: 1 }];
   const d = docker.value;
-  const out: DrivePart[] = [
-    { label: "Docker images", bytes: num(d, "images_bytes"), color: "#5b9df5" },
-    { label: "Docker volumes", bytes: num(d, "volume_bytes"), color: "#4cc38a", hint: "Databases and uploads" },
-    { label: "Container layers", bytes: num(d, "writable_bytes"), color: "#d9a93a", hint: "Written inside containers" },
+  const out: DiskPart[] = [
+    { label: "Docker images", bytes: num(d, "images_bytes"), slot: 1 },
+    { label: "Docker volumes", bytes: num(d, "volume_bytes"), slot: 2, hint: "Databases and uploads" },
+    { label: "Container layers", bytes: num(d, "writable_bytes"), slot: 3, hint: "Written inside containers" },
   ];
   const known = out.reduce((s, p) => s + p.bytes, 0);
   // Docker keeps its data on another disk: do not charge it to this one.
-  if (known > used) return [{ label: "Used", bytes: used, color: "#5b9df5" }];
-  return [...out, { label: "Everything else", bytes: used - known, color: "#9a86f0", hint: "System, logs and other files" }];
+  if (known > used) return [{ label: "Used", bytes: used, slot: 1 }];
+  return [...out, { label: "Everything else", bytes: used - known, slot: 4, hint: "System, logs and other files" }];
 });
 const level = (n: number) => (n >= 90 ? "var(--pulse-down)" : n >= 75 ? "var(--pulse-degraded)" : "var(--pulse-accent)");
 
@@ -107,7 +107,7 @@ watch(
     </PageHeader>
     <EmptyState v-if="loaded && !disks.length && !projects.length" title="No disks discovered" />
 
-    <DriveMap v-if="main" class="block" :title="mainTitle" :subtitle="about(main)" :total="num(main, 'total_bytes')" :parts="parts" />
+    <DiskBar v-if="main" class="block" :title="mainTitle" :subtitle="about(main)" :total="num(main, 'total_bytes')" :parts="parts" />
     <p v-if="main && num(main, 'inode_pct') >= 80" class="warn">
       {{ num(main, "inode_pct") }}% of the disk's file slots are used. When they run out, no new files can be created even with space left.
     </p>

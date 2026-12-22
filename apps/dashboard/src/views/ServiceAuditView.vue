@@ -1,271 +1,441 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
 import { storeToRefs } from "pinia";
+import { RouterLink } from "vue-router";
 import { useServersStore } from "@/stores/servers";
 import { api } from "@/api/client";
-import type {
-  AuditCategory,
-  AuditFinding,
-  ServiceAuditResponse,
-  ServiceNode,
-} from "@/api/types";
+import type { AuditCategory, AuditFinding, ServiceAuditResponse, ServiceNode } from "@/api/types";
 import PageHeader from "@/components/PageHeader.vue";
 import EmptyState from "@/components/EmptyState.vue";
-import StatCard from "@/components/cards/StatCard.vue";
 import RefreshButton from "@/components/RefreshButton.vue";
-import HealthBadge from "@/components/status/HealthBadge.vue";
+import SearchBox from "@/components/SearchBox.vue";
 import { bytes } from "@/lib/format";
 
-// What talks to what, and what nothing appears to need.
-//
-// The findings here are leads, not verdicts. Each one shows the evidence behind
-// it and how sure the analysis is, and the page states its own blind spots
-// up front — because acting on one of these means removing something from a
-// live server. Pulse flags; the operator decides.
-
-const servers = useServersStore();
-const { selected } = storeToRefs(servers);
-
+// Cleanup: what on this server looks unused, and what removing it would give
+// back. These are leads, never verdicts, and Pulse removes nothing itself.
+const { selected } = storeToRefs(useServersStore());
 const data = ref<ServiceAuditResponse | null>(null);
 const loading = ref(false);
-const lastUpdated = ref<number | null>(null);
-const expanded = ref<Record<string, boolean>>({});
-const category = ref<AuditCategory | "all">("all");
+const loaded = ref(false);
+const updatedAt = ref<number | null>(null);
+const open = ref("");
+const q = ref("");
 
 async function load() {
-  if (!selected.value || loading.value) return;
+  const id = selected.value?.id;
+  if (!id) return;
   loading.value = true;
   try {
-    data.value = await api.serviceAudit(selected.value.id);
-    lastUpdated.value = Date.now();
+    const got = await api.serviceAudit(id);
+    if (id !== selected.value?.id) return;
+    data.value = got;
+    updatedAt.value = Date.now();
   } catch {
-    data.value = null;
+    if (id === selected.value?.id && !updatedAt.value) data.value = null;
   } finally {
-    loading.value = false;
+    if (id === selected.value?.id) {
+      loading.value = false;
+      loaded.value = true;
+    }
   }
 }
-onMounted(load);
-watch(selected, load);
-
-const totals = computed(() => data.value?.totals);
-
-const categories = computed<AuditCategory[]>(() => {
-  const seen = new Set<AuditCategory>();
-  for (const f of data.value?.findings ?? []) seen.add(f.category);
-  return [...seen].sort();
+onMounted(() => {
+  recall();
+  load();
 });
+watch(
+  () => selected.value?.id,
+  () => {
+    data.value = null;
+    updatedAt.value = null;
+    loaded.value = false;
+    open.value = "";
+    recall();
+    load();
+  },
+);
 
-const findings = computed<AuditFinding[]>(() => {
-  const all = data.value?.findings ?? [];
-  return category.value === "all" ? all : all.filter((f) => f.category === category.value);
-});
-
-const nodesById = computed<Record<string, ServiceNode>>(() => {
-  const map: Record<string, ServiceNode> = {};
-  for (const n of data.value?.nodes ?? []) map[n.id] = n;
-  return map;
-});
-
-/** Services that are connected to something, so the graph reads as a list. */
-const connected = computed(() => (data.value?.nodes ?? []).filter((n) => (n.peers?.length ?? 0) > 0 || (n.inbound_routes?.length ?? 0) > 0));
-const isolated = computed(() => (data.value?.nodes ?? []).filter((n) => !(n.peers?.length ?? 0) && !(n.inbound_routes?.length ?? 0)));
-
-function nodeName(id: string): string {
-  return nodesById.value[id]?.name ?? id;
+// Things the operator said they need, remembered per server in this browser.
+const kept = ref<string[]>([]);
+const key = () => `pulse-cleanup-keep-${selected.value?.id}`;
+function recall() {
+  try {
+    const got = JSON.parse(localStorage.getItem(key()) ?? "[]");
+    kept.value = Array.isArray(got) ? got.map(String) : [];
+  } catch {
+    kept.value = [];
+  }
+}
+function keep(name: string, on: boolean) {
+  kept.value = on ? [...kept.value, name] : kept.value.filter((k) => k !== name);
+  open.value = "";
+  try {
+    localStorage.setItem(key(), JSON.stringify(kept.value));
+  } catch {
+    /* lasts until reload */
+  }
 }
 
-const severityClass: Record<string, string> = {
-  medium: "text-degraded",
-  low: "text-muted",
-  info: "text-muted",
+const GROUPS = [
+  { id: "stopped", title: "Turned off", text: "Not running, but still taking up disk.", of: ["stopped"] },
+  { id: "left", title: "Left behind", text: "Data whose containers are all gone.", of: ["orphaned"] },
+  { id: "unused", title: "Running, but maybe unused", text: "Nothing was seen using these.", of: ["unrouted", "idle", "unreferenced"] },
+  { id: "twice", title: "More than one of the same", text: "Often left over from a move. Check which one is in use.", of: ["duplicate"] },
+] as const;
+const WHY: Record<AuditCategory, string> = {
+  stopped: "It is stopped",
+  orphaned: "No container uses this data any more",
+  unrouted: "No site or service leads to it",
+  idle: "It has done almost nothing since it started",
+  unreferenced: "No service was seen connecting to it",
+  duplicate: "The same software runs more than once",
 };
+const SURE = { high: "Certain", medium: "Likely", low: "Just a hint" } as const;
+const rank = { low: 0, medium: 1, high: 2 };
 
-const categoryLabel: Record<AuditCategory, string> = {
-  stopped: "Stopped",
-  unrouted: "Unrouted",
-  idle: "Idle",
-  unreferenced: "Unreferenced",
-  duplicate: "Duplicate",
-  orphaned: "Orphaned storage",
-};
-
-function toggle(id: string) {
-  expanded.value = { ...expanded.value, [id]: !expanded.value[id] };
+interface Item {
+  id: string;
+  name: string;
+  group: string;
+  why: string;
+  sure: AuditFinding["confidence"];
+  disk: number;
+  memory: number;
+  findings: AuditFinding[];
 }
+// One service can be flagged for several reasons: show it once.
+const items = computed<Item[]>(() => {
+  const found = new Map<string, Item>();
+  for (const f of data.value?.findings ?? []) {
+    const group = GROUPS.find((g) => (g.of as readonly string[]).includes(f.category))?.id ?? "unused";
+    const id = `${group}:${f.subject}`;
+    const it = found.get(id);
+    if (!it) {
+      found.set(id, { id, name: f.subject_name, group, why: WHY[f.category] ?? f.title, sure: f.confidence, disk: f.reclaimable.disk_bytes, memory: f.reclaimable.memory_bytes, findings: [f] });
+      continue;
+    }
+    it.findings.push(f);
+    it.disk = Math.max(it.disk, f.reclaimable.disk_bytes);
+    it.memory = Math.max(it.memory, f.reclaimable.memory_bytes);
+    if (rank[f.confidence] > rank[it.sure]) {
+      it.sure = f.confidence;
+      it.why = WHY[f.category] ?? f.title;
+    }
+  }
+  return [...found.values()].sort((a, b) => b.disk + b.memory - a.disk - a.memory);
+});
+const waiting = computed(() => items.value.filter((i) => !kept.value.includes(i.id)));
+const needed = computed(() => items.value.filter((i) => kept.value.includes(i.id)));
+const groups = computed(() => GROUPS.map((g) => ({ ...g, items: waiting.value.filter((i) => i.group === g.id) })).filter((g) => g.items.length));
 
-function reclaimSummary(f: AuditFinding): string {
-  const parts: string[] = [];
-  if (f.reclaimable.disk_bytes > 0) parts.push(`${bytes(f.reclaimable.disk_bytes)} disk`);
-  if (f.reclaimable.memory_bytes > 0) parts.push(`${bytes(f.reclaimable.memory_bytes)} memory`);
-  return parts.length ? parts.join(" · ") : "no measurable resources";
+// A pair of duplicates reports the size of both, so it is left out of the sum.
+const sum = (k: "disk" | "memory") => waiting.value.filter((i) => i.group !== "twice").reduce((s, i) => s + i[k], 0);
+const disk = computed(() => sum("disk"));
+const memory = computed(() => sum("memory"));
+const gain = (i: Item) => [i.disk > 0 && `${bytes(i.disk)} disk`, i.memory > 0 && `${bytes(i.memory)} memory`].filter(Boolean).join(" + ");
+
+const nodes = computed(() => new Map((data.value?.nodes ?? []).map((n) => [n.id, n])));
+function links(n: ServiceNode): string {
+  const sites = n.inbound_routes ?? [];
+  const peers = (n.peers ?? []).map((p) => nodes.value.get(p)?.name ?? p);
+  const few = (l: string[]) => (l.length > 3 ? `${l.slice(0, 3).join(", ")} and ${l.length - 3} more` : l.join(", "));
+  return [sites.length && `Serves ${few(sites)}`, peers.length && `Connected to ${few(peers)}`].filter(Boolean).join(". ");
 }
+const used = computed(() => (data.value?.nodes ?? []).map((n) => ({ id: n.id, name: n.name, links: links(n) })).filter((n) => n.links));
+const shown = computed(() => {
+  const s = q.value.trim().toLowerCase();
+  return s ? used.value.filter((n) => `${n.name} ${n.links}`.toLowerCase().includes(s)) : used.value;
+});
 </script>
 
 <template>
   <div>
-    <PageHeader
-      title="Service Audit"
-      subtitle="How services connect, and which look unused."
-    >
-      <template #actions>
-        <RefreshButton
-          :loading="loading"
-          :updated-at="lastUpdated"
-          :disabled="!selected"
-          @refresh="load"
-        />
-      </template>
+    <PageHeader title="Cleanup" subtitle="Things on this server that look unused, so you can free the space.">
+      <template #actions><RefreshButton :loading="loading" :updated-at="updatedAt" :disabled="!selected" @refresh="load" /></template>
     </PageHeader>
+    <EmptyState v-if="loaded && !data" title="Nothing to show yet" message="This fills in after the first scan of the server." />
 
-    <EmptyState v-if="!data" title="No discovery data yet" />
+    <template v-else-if="data">
+      <section class="sum">
+        <template v-if="waiting.length">
+          <p v-if="disk || memory" class="lead">
+            Up to <template v-if="disk"><strong>{{ bytes(disk) }}</strong> of disk</template><template v-if="disk && memory"> and </template><template v-if="memory"><strong>{{ bytes(memory) }}</strong> of memory</template> could be freed
+          </p>
+          <p v-else class="lead">{{ waiting.length }} {{ waiting.length === 1 ? "thing" : "things" }} to look at</p>
+          <p class="how">Go through the list. Mark what you need, and remove the rest yourself. Pulse only points; it never deletes anything.</p>
+        </template>
+        <template v-else>
+          <p class="lead">Nothing to clean up</p>
+          <p class="how">{{ needed.length ? "Everything flagged is something you said you need." : "Everything found on this server is running and in use." }}</p>
+        </template>
+      </section>
 
-    <template v-else>
-      <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-3">
-        <StatCard label="Services" :value="String(totals?.services ?? 0)" />
-        <StatCard label="Connections" :value="String(totals?.relations ?? 0)" />
-        <StatCard label="Flagged" :value="String(totals?.flagged ?? 0)" />
-        <StatCard
-          label="Reclaimable"
-          :value="bytes((totals?.reclaimable_disk_bytes ?? 0) + (totals?.reclaimable_memory_bytes ?? 0))"
-        />
-      </div>
-
-      <!-- Stated before the findings, not after: acting on one of these means
-           removing something from a live server. -->
-      <div class="card mb-3">
-        <div class="card-title">Read this before acting on anything below</div>
-        <p class="text-sm text-muted mb-2">
-          These are leads, not verdicts. Pulse flags what it cannot find a use for — it never
-          removes anything, and it cannot see everything.
-        </p>
-        <ul class="text-sm text-muted list-disc list-inside space-y-1">
-          <li v-for="l in data.limitations" :key="l">{{ l }}</li>
-        </ul>
-      </div>
-
-      <div v-if="findings.length || categories.length" class="flex flex-wrap items-center gap-2 mb-3">
-        <button
-          class="btn"
-          :class="category === 'all' ? 'btn-primary' : 'btn-ghost'"
-          @click="category = 'all'"
-        >
-          All
-        </button>
-        <button
-          v-for="c in categories"
-          :key="c"
-          class="btn"
-          :class="category === c ? 'btn-primary' : 'btn-ghost'"
-          @click="category = c"
-        >
-          {{ categoryLabel[c] }}
-        </button>
-      </div>
-
-      <EmptyState
-        v-if="findings.length === 0"
-        title="Nothing flagged"
-        message="Every discovered service is connected to something, running, and doing measurable work."
-      />
-
-      <div v-for="f in findings" :key="f.id" class="card mb-2">
-        <button class="w-full text-left" @click="toggle(f.id)">
-          <div class="flex items-start justify-between gap-3">
+      <section v-for="g in groups" :key="g.id" class="group">
+        <h2>{{ g.title }}</h2>
+        <p class="sub">{{ g.text }}</p>
+        <article v-for="i in g.items" :key="i.id" :class="{ open: open === i.id }">
+          <div class="row">
+            <button type="button" class="hit" :aria-expanded="open === i.id" @click="open = open === i.id ? '' : i.id">
+              <span class="n"><b>{{ i.name }}</b><small>{{ i.why }}</small></span>
+              <span class="gain">{{ gain(i) || "No space to gain" }}</span>
+              <span class="sure" :class="i.sure"><i></i><i></i><i></i>{{ SURE[i.sure] }}</span>
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" /></svg>
+            </button>
+            <button type="button" class="keep" @click="keep(i.id, true)">I need this</button>
+          </div>
+          <div v-if="open === i.id" class="more">
             <div>
-              <div class="font-medium" :class="severityClass[f.severity]">{{ f.title }}</div>
-              <div class="text-xs text-muted mt-1">
-                {{ categoryLabel[f.category] }} · {{ f.confidence }} confidence ·
-                {{ reclaimSummary(f) }}
-              </div>
+              <h3>What Pulse saw</h3>
+              <ul><li v-for="e in [...new Set(i.findings.flatMap((f) => f.evidence))]" :key="e">{{ e }}</li></ul>
             </div>
-            <span class="text-xs text-muted shrink-0">{{ expanded[f.id] ? "−" : "+" }}</span>
+            <div>
+              <h3>Before you remove it</h3>
+              <p v-for="f in i.findings" :key="f.id">{{ f.recommendation }}</p>
+              <p class="go"><RouterLink :to="{ name: i.group === 'left' ? 'storage' : 'stack' }">{{ i.group === "left" ? "Open Storage" : "Open Stack" }}</RouterLink><RouterLink v-if="i.group !== 'left'" :to="{ name: 'logs' }">Read its logs</RouterLink></p>
+            </div>
           </div>
-        </button>
+        </article>
+      </section>
 
-        <div v-if="expanded[f.id]" class="mt-3 space-y-3">
-          <p class="text-sm text-muted">{{ f.detail }}</p>
-          <div>
-            <div class="text-xs text-muted mb-1">What was observed</div>
-            <ul class="text-sm list-disc list-inside space-y-1">
-              <li v-for="e in f.evidence" :key="e">{{ e }}</li>
-            </ul>
-          </div>
-          <div>
-            <div class="text-xs text-muted mb-1">Before you act</div>
-            <p class="text-sm">{{ f.recommendation }}</p>
-          </div>
-        </div>
-      </div>
-
-      <!-- The relationship map, as a per-service list: which domains reach it
-           and which services it is wired to. -->
-      <div class="card mt-4 overflow-x-auto">
-        <div class="card-title">Connections</div>
-        <table class="table">
-          <thead>
-            <tr>
-              <th>Service</th>
-              <th>Where</th>
-              <th>Health</th>
-              <th>Routed from</th>
-              <th>Connected to</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="n in connected" :key="n.id">
-              <td class="font-medium">
-                {{ n.name }}
-                <span v-if="n.engine" class="text-xs text-muted block">{{ n.engine }}</span>
-              </td>
-              <td class="text-xs">{{ n.placement }}</td>
-              <td><HealthBadge :status="n.health ?? 'UNKNOWN'" /></td>
-              <td class="text-xs">{{ n.inbound_routes?.join(", ") || "—" }}</td>
-              <td class="text-xs text-muted">
-                {{ n.peers?.map(nodeName).join(", ") || "—" }}
-              </td>
-            </tr>
-            <tr v-if="connected.length === 0">
-              <td colspan="5" class="text-muted text-sm">
-                No relationship could be derived. That usually means no reverse proxy and no
-                user-defined Docker networks, not that nothing is connected.
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-
-      <div v-if="isolated.length" class="card mt-3 overflow-x-auto">
-        <div class="card-title">No connection discovered</div>
-        <p class="text-sm text-muted mb-2">
-          Pulse found no proxy route, shared network or Compose relationship for these. Some are
-          genuinely standalone; some are just talking over a channel Pulse cannot see.
-        </p>
-        <table class="table">
-          <thead>
-            <tr>
-              <th>Service</th>
-              <th>Where</th>
-              <th>Status</th>
-              <th>Ports</th>
-              <th>Memory</th>
-              <th>Disk</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="n in isolated" :key="n.id">
-              <td class="font-medium">
-                {{ n.name }}
-                <span v-if="n.essential" class="text-xs text-muted block">core infrastructure</span>
-              </td>
-              <td class="text-xs">{{ n.placement }}</td>
-              <td class="text-xs">{{ n.status || "—" }}</td>
-              <td class="font-mono text-xs">{{ n.ports?.join(", ") || "—" }}</td>
-              <td class="font-mono text-xs">{{ n.usage.memory_bytes ? bytes(n.usage.memory_bytes) : "—" }}</td>
-              <td class="font-mono text-xs">{{ n.usage.disk_bytes ? bytes(n.usage.disk_bytes) : "—" }}</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
+      <details v-if="needed.length">
+        <summary>Marked as needed <span>{{ needed.length }}</span></summary>
+        <ul class="list">
+          <li v-for="i in needed" :key="i.id"><b>{{ i.name }}</b><small>{{ i.why }}</small><button type="button" class="keep" @click="keep(i.id, false)">Undo</button></li>
+        </ul>
+      </details>
+      <details v-if="used.length">
+        <summary>In use, and by what <span>{{ used.length }}</span></summary>
+        <SearchBox v-if="used.length > 8" v-model="q" class="find" placeholder="Find a service or site" label="Find a service or site" />
+        <ul class="list">
+          <li v-for="n in shown" :key="n.id"><b>{{ n.name }}</b><small>{{ n.links }}</small></li>
+          <li v-if="!shown.length"><small>No match.</small></li>
+        </ul>
+      </details>
+      <details>
+        <summary>What Pulse cannot see</summary>
+        <ul class="blind"><li v-for="l in data.limitations" :key="l">{{ l }}</li></ul>
+      </details>
     </template>
   </div>
 </template>
+
+<style scoped>
+p {
+  margin: 0;
+}
+.sum {
+  margin: 6px 0 38px;
+}
+.lead {
+  max-width: 24ch;
+  font-family: var(--pulse-font-display);
+  font-size: clamp(26px, 4vw, 42px);
+  font-weight: 500;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+}
+.lead strong {
+  font-weight: 700;
+  color: var(--pulse-accent);
+}
+.how,
+.sub,
+small {
+  font-size: 13px;
+  color: var(--pulse-text-muted);
+}
+.how {
+  max-width: 62ch;
+  margin-top: 12px;
+  line-height: 1.6;
+}
+.group {
+  margin-bottom: 34px;
+}
+h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 700;
+}
+.sub {
+  margin: 2px 0 12px;
+}
+article {
+  margin-bottom: 8px;
+  border: 1px solid var(--pulse-border);
+  border-radius: 14px;
+  background: var(--pulse-solid);
+}
+.row {
+  display: flex;
+  align-items: center;
+  padding-right: 14px;
+}
+.hit {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 118px 16px;
+  align-items: center;
+  gap: 20px;
+  flex: 1;
+  min-width: 0;
+  padding: 14px 16px;
+  border: 0;
+  border-radius: 14px;
+  background: none;
+  color: var(--pulse-text);
+  font-size: 13.5px;
+  text-align: left;
+  cursor: pointer;
+}
+.n b {
+  display: block;
+  overflow-wrap: anywhere;
+  font-size: 14.5px;
+}
+.gain {
+  font-weight: 700;
+}
+.sure {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 12.5px;
+  color: var(--pulse-text-muted);
+}
+.sure i {
+  width: 5px;
+  height: 12px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--pulse-text-muted) 28%, transparent);
+}
+.sure i:nth-child(3) {
+  margin-right: 6px;
+}
+.sure i:first-child,
+.medium i:nth-child(2),
+.high i {
+  background: var(--pulse-accent);
+}
+.hit svg {
+  width: 16px;
+  fill: none;
+  stroke: var(--pulse-text-muted);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition: transform 0.2s;
+}
+.open .hit svg {
+  transform: rotate(180deg);
+}
+.keep {
+  flex-shrink: 0;
+  height: 34px;
+  padding: 0 13px;
+  border: 1px solid var(--pulse-border);
+  border-radius: 9px;
+  background: transparent;
+  color: var(--pulse-text);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.keep:hover {
+  border-color: var(--pulse-text-muted);
+}
+.more {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  gap: 18px 32px;
+  padding: 4px 16px 18px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--pulse-text-muted);
+}
+.more h3 {
+  margin: 0 0 6px;
+  font-size: 13.5px;
+  color: var(--pulse-text);
+}
+.more ul,
+.blind {
+  margin: 0;
+  padding-left: 17px;
+  list-style: disc;
+}
+.more p + p {
+  margin-top: 8px;
+}
+.go {
+  display: flex;
+  gap: 18px;
+}
+.go a {
+  color: var(--pulse-accent);
+}
+details {
+  border-top: 1px solid var(--pulse-border);
+}
+summary {
+  padding: 16px 2px;
+  font-size: 14.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+summary span {
+  margin-left: 6px;
+  font-weight: 400;
+  color: var(--pulse-text-muted);
+}
+.find {
+  max-width: 340px;
+  margin-bottom: 8px;
+}
+.list {
+  margin: 0 0 18px;
+  padding: 0;
+  list-style: none;
+}
+.list li {
+  display: grid;
+  grid-template-columns: minmax(0, 220px) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 20px;
+  padding: 9px 2px;
+  font-size: 13.5px;
+  overflow-wrap: anywhere;
+}
+.blind {
+  max-width: 80ch;
+  padding-bottom: 18px;
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--pulse-text-muted);
+}
+@media (max-width: 760px) {
+  .row {
+    display: block;
+    padding: 0 0 14px;
+  }
+  .hit {
+    width: 100%;
+    grid-template-columns: minmax(0, 1fr) 16px;
+    gap: 8px 12px;
+  }
+  .hit svg {
+    grid-area: 1 / 2;
+  }
+  .gain,
+  .sure {
+    grid-column: 1 / -1;
+  }
+  .row .keep {
+    margin-left: 16px;
+  }
+  .list li {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .list small {
+    grid-area: 2 / 1;
+  }
+}
+</style>

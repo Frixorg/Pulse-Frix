@@ -286,6 +286,17 @@ func (m *Memory) UpsertServer(orgID string, s *model.Server) error {
 	return nil
 }
 
+func (m *Memory) RenameServer(orgID, id, name string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s, ok := m.servers[id]
+	if !ok || s.OrgID != orgID {
+		return ErrNotFound
+	}
+	s.Name = name
+	return nil
+}
+
 func (m *Memory) DeleteServer(orgID, id string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()

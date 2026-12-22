@@ -49,6 +49,8 @@ type Server struct {
 	// fetchAvatar downloads a provider photo; replaced in tests.
 	fetchAvatar func(ctx context.Context, url string) ([]byte, string, error)
 
+	sites *siteChecker
+
 	nonceOnce   sync.Once
 	nonceCacheV *nonceCache
 }
@@ -85,6 +87,7 @@ func New(cfg *config.Config, st store.Store, logger *slog.Logger) *Server {
 		setupLimiter:  NewLimiter(0.1, 5),  // first-boot provisioning attempts
 		alerts:        newAlertEngine(),
 		fetchAvatar:   fetchAvatar,
+		sites:         newSiteChecker(cfg.PublicURL),
 
 		telegramLimiter: NewLimiter(0.2, 5), // link codes and on-demand messages
 	}
@@ -131,6 +134,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/servers", s.requirePerm(rbac.ServerRead, s.handleListServers))
 	mux.HandleFunc("GET /api/v1/servers/{id}", s.requirePerm(rbac.ServerRead, s.handleGetServer))
 	mux.HandleFunc("GET /api/v1/servers/{id}/summary", s.requirePerm(rbac.ServerRead, s.handleServerSummary))
+	mux.HandleFunc("PATCH /api/v1/servers/{id}", s.requirePerm(rbac.ServerManage, s.handleRenameServer))
 	mux.HandleFunc("DELETE /api/v1/servers/{id}", s.requirePerm(rbac.ServerManage, s.handleDeleteServer))
 
 	// Discovery-derived views
@@ -141,6 +145,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/servers/{id}/databases", s.requirePerm(rbac.ServerRead, s.handleDatabases))
 	mux.HandleFunc("GET /api/v1/servers/{id}/applications", s.requirePerm(rbac.ServerRead, s.handleApplications))
 	mux.HandleFunc("GET /api/v1/servers/{id}/domains", s.requirePerm(rbac.ServerRead, s.handleDomains))
+	mux.HandleFunc("GET /api/v1/servers/{id}/domains/{fqdn}/check", s.requirePerm(rbac.ServerRead, s.handleDomainCheck))
+	mux.HandleFunc("GET /api/v1/servers/{id}/domains/{fqdn}/image", s.requirePerm(rbac.ServerRead, s.handleDomainImage))
 	// Unified host-vs-container inventory, correlated from the same snapshot.
 	mux.HandleFunc("GET /api/v1/servers/{id}/inventory", s.requirePerm(rbac.ServerRead, s.handleInventory))
 	// Service relationships plus advisory findings about what nothing needs.

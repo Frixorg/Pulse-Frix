@@ -92,6 +92,8 @@ type Store interface {
 	ListServers(orgID string) ([]model.Server, error)
 	GetServer(orgID, id string) (*model.Server, error)
 	UpsertServer(orgID string, s *model.Server) error
+	// RenameServer sets the operator's own name for a server; "" clears it.
+	RenameServer(orgID, id, name string) error
 	DeleteServer(orgID, id string) error
 	TouchServerSeen(orgID, serverID string, now time.Time, status model.Health) error
 	// EnsureServer creates the server row if it's missing, otherwise refreshes

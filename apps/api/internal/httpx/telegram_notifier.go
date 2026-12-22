@@ -2,8 +2,6 @@ package httpx
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/base32"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -29,10 +27,7 @@ const (
 // telegramService owns the bot: it links chats, announces alerts and sends
 // scheduled status reports.
 //
-// A chat is linked by posting a one-time code IN that chat, never by typing a
-// channel name into the dashboard. One bot serves every organisation, so a name
-// alone would let anyone aim their alerts at someone else's channel; the code
-// proves the person can post there. It works for private channels too.
+// See telegram_link.go for how a chat is linked.
 type telegramService struct {
 	s      *Server
 	client *telegram.Client // nil when TELEGRAM_BOT_TOKEN is not set
@@ -42,15 +37,9 @@ type telegramService struct {
 	botErr   error
 	botErrAt time.Time
 	pending  map[string]*pendingLink // orgID -> link in progress
+	added    map[int64][]addedChat   // Telegram user -> chats they added the bot to
+	replied  map[int64]time.Time     // chatID -> last hint, so it cannot be made to spam
 	retryAt  map[int64]time.Time     // chatID -> do not send before
-	wake     chan struct{}           // a link was started
-}
-
-type pendingLink struct {
-	Code    string
-	Expires time.Time
-	Actor   string
-	Err     string
 }
 
 func newTelegramService(s *Server, client *telegram.Client) *telegramService {
@@ -58,8 +47,9 @@ func newTelegramService(s *Server, client *telegram.Client) *telegramService {
 		s:       s,
 		client:  client,
 		pending: map[string]*pendingLink{},
+		added:   map[int64][]addedChat{},
+		replied: map[int64]time.Time{},
 		retryAt: map[int64]time.Time{},
-		wake:    make(chan struct{}, 1),
 	}
 }
 
@@ -68,7 +58,7 @@ func (t *telegramService) run(ctx context.Context) {
 	if t.client == nil {
 		return
 	}
-	go t.linkLoop(ctx)
+	go t.updateLoop(ctx)
 	tick := time.NewTicker(telegramTick)
 	defer tick.Stop()
 	for {
@@ -98,152 +88,6 @@ func (t *telegramService) identity(ctx context.Context) (*telegram.Bot, error) {
 	t.bot, t.botErr, t.botErrAt = bot, err, time.Now()
 	t.mu.Unlock()
 	return bot, err
-}
-
-// --- linking ---
-
-func (t *telegramService) startLink(orgID, actor string) (*pendingLink, error) {
-	b := make([]byte, 10)
-	if _, err := rand.Read(b); err != nil {
-		return nil, err
-	}
-	p := &pendingLink{
-		Code:    "PULSE-" + base32.StdEncoding.EncodeToString(b),
-		Expires: time.Now().Add(telegramCodeTTL).UTC(),
-		Actor:   actor,
-	}
-	t.mu.Lock()
-	t.pending[orgID] = p
-	t.mu.Unlock()
-	select {
-	case t.wake <- struct{}{}:
-	default:
-	}
-	return p, nil
-}
-
-func (t *telegramService) cancelLink(orgID string) {
-	t.mu.Lock()
-	delete(t.pending, orgID)
-	t.mu.Unlock()
-}
-
-func (t *telegramService) pendingFor(orgID string) *pendingLink {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	t.prunePending()
-	p := t.pending[orgID]
-	if p == nil {
-		return nil
-	}
-	cp := *p
-	return &cp
-}
-
-// prunePending drops expired codes. Caller holds mu.
-func (t *telegramService) prunePending() {
-	for org, p := range t.pending {
-		if time.Now().After(p.Expires) {
-			delete(t.pending, org)
-		}
-	}
-}
-
-func (t *telegramService) linking() bool {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	t.prunePending()
-	return len(t.pending) > 0
-}
-
-// linkLoop reads the bot's updates, but only while somebody is linking a chat.
-func (t *telegramService) linkLoop(ctx context.Context) {
-	var offset int64
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.wake:
-		}
-		for ctx.Err() == nil && t.linking() {
-			updates, err := t.client.GetUpdates(ctx, offset, 20*time.Second)
-			if err != nil {
-				if ctx.Err() != nil {
-					return
-				}
-				t.s.logger.Warn("telegram: could not read updates", "error", err)
-				t.setPendingError(linkErrorMessage(err))
-				select {
-				case <-ctx.Done():
-					return
-				case <-time.After(5 * time.Second):
-				}
-				continue
-			}
-			t.setPendingError("")
-			for _, u := range updates {
-				offset = u.ID + 1
-				if m := u.Any(); m != nil {
-					t.tryLink(ctx, m)
-				}
-			}
-		}
-	}
-}
-
-func (t *telegramService) setPendingError(msg string) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	for _, p := range t.pending {
-		p.Err = msg
-	}
-}
-
-func linkErrorMessage(err error) string {
-	var te *telegram.Error
-	if errors.As(err, &te) && te.Code == 409 {
-		return "Something else is already reading this bot's messages (a webhook or another Pulse deployment). Stop it, or use a separate bot."
-	}
-	return telegramErrorText(err)
-}
-
-// tryLink links the chat a message was posted in when it carries a live code.
-func (t *telegramService) tryLink(ctx context.Context, m *telegram.Message) {
-	var orgID, actor string
-	text := strings.ToUpper(m.Text)
-	t.mu.Lock()
-	t.prunePending()
-	for org, p := range t.pending {
-		if strings.Contains(text, p.Code) {
-			orgID, actor = org, p.Actor
-			delete(t.pending, org) // single use
-			break
-		}
-	}
-	t.mu.Unlock()
-	if orgID == "" {
-		return
-	}
-
-	now := time.Now().UTC()
-	link := &model.TelegramLink{
-		OrgID: orgID, ChatID: m.Chat.ID, ChatTitle: m.Chat.DisplayName(), ChatType: m.Chat.Type,
-		ChatHandle: m.Chat.Username, ConnectedAt: now, LastStatusAt: now,
-		Settings: model.TelegramSettings{
-			AlertsEnabled: true, MinSeverity: model.SevInfo, NotifyRecovery: true,
-			StatusEveryHours: 24, StatusMinuteUTC: now.Hour()*60 + now.Minute(),
-		},
-	}
-	// Moving to another chat keeps the preferences already chosen.
-	if prev, err := t.s.store.GetTelegramLink(orgID); err == nil {
-		link.Settings = prev.Settings
-	}
-	if err := t.s.store.SaveTelegramLink(link); err != nil {
-		t.s.logger.Error("telegram: could not save link", "error", err)
-		return
-	}
-	t.s.audit.Record(orgID, actor, "telegram.connect", "success", "", map[string]any{"chat": link.ChatTitle})
-	_ = t.send(ctx, link, "✅ <b>Connected to Pulse</b>\nAlerts and status reports will be posted here."+t.s.dashboardLink("Open alerts", "/app/alerts"))
 }
 
 // --- delivery ---

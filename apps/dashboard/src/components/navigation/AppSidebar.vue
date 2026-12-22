@@ -15,21 +15,17 @@ const router = useRouter();
 // Navigation mirrors docs/UI_IA.md. Settings + account live in the footer.
 const nav: { name: string; label: string }[] = [
   { name: "dashboard", label: "Dashboard" },
-  { name: "services", label: "Containers & services" },
-  { name: "runtimes", label: "Runtimes" },
+  { name: "stack", label: "Stack" },
   { name: "domains", label: "Domains" },
   { name: "network", label: "Network" },
   { name: "storage", label: "Storage" },
   { name: "databases", label: "Databases" },
-  { name: "inventory", label: "Inventory" },
   { name: "service-audit", label: "Service Audit" },
   { name: "logs", label: "Logs" },
   { name: "ssh", label: "SSH" },
   { name: "alerts", label: "Alerts" },
   { name: "metrics", label: "Metrics" },
-  { name: "infrastructure", label: "Infrastructure" },
   { name: "security", label: "Security" },
-  { name: "integrations", label: "Integrations" },
 ];
 
 // Until the first server connects, keep the nav focused on getting set up.

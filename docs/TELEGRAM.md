@@ -21,11 +21,20 @@ then put the new token in `.env`. Connected chats keep working with the new toke
 ## Connect a chat
 
 1. Open **Alerts** and choose **Connect Telegram**.
-2. Add the bot to your chat. In a channel it must be an admin that can post.
-3. Post the one-time code there. It is valid for 15 minutes and can be used once.
+2. Choose **Open the bot** and press **Start**.
+3. Add the bot to your channel or group with the buttons it offers, or choose **Send everything here**
+   for a direct chat. In a channel it must be an admin that can post.
 
-The code proves that whoever connects the chat can post in it. Pulse only reads the
-bot's messages while a code is waiting.
+The bot says so in the chat once it is connected, then posts a first status report.
+
+**Already added the bot?** Post the one-time code from **Connect Telegram** in that chat. In a
+group, send `/start` followed by the code. A code is valid for 15 minutes and works once.
+
+If the bot is added to a chat that is not connected, it posts what to do next. Send `/status` in a
+connected chat for a report at any time.
+
+The code proves that whoever connects the chat has access to your Pulse. The bot reads the messages
+Telegram delivers to it, answers only the ones above, and stores none of them.
 
 ## What is sent
 

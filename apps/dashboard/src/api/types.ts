@@ -61,6 +61,8 @@ export interface Server {
   org_id: string;
   server_id: string;
   hostname: string;
+  /** Chosen by the operator; "" until they pick one. Show it with serverName(). */
+  name: string;
   mode: string;
   status: Health;
   last_seen_at?: string;
@@ -87,6 +89,9 @@ export interface ServerSummary {
   net_rx_bytes: number;
   net_tx_bytes: number;
   uptime_sec: number;
+  cpu_cores?: number;
+  mem_total_bytes?: number;
+  disk_total_bytes?: number;
   health: Health;
   counts: SummaryCounts;
 }
@@ -117,6 +122,25 @@ export interface DomainView {
   ports?: string[];
   health: Health;
   source: string;
+}
+
+/** What a domain answered when Pulse opened it. */
+export interface SiteCheck {
+  reachable: boolean;
+  error?: string;
+  status?: number;
+  latency_ms?: number;
+  /** After redirects. */
+  url: string;
+  title?: string;
+  description?: string;
+  theme_color?: string;
+  /** False when the site tells browsers not to show it in a frame. */
+  embeddable: boolean;
+  has_icon: boolean;
+  has_cover: boolean;
+  tls?: { issuer: string; expires_at: string; days_left: number };
+  checked_at: string;
 }
 
 // --- Unified inventory ---
@@ -370,6 +394,8 @@ export interface TelegramState {
     code: string;
     expires_at: string;
     error?: string;
+    /** Who opened the bot with the code, once somebody has. */
+    started_by?: string;
     channel_url: string;
     group_url: string;
     direct_url: string;

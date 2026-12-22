@@ -31,6 +31,9 @@ export const useServersStore = defineStore("servers", {
     select(id: string) {
       this.selectedId = id;
     },
+    replace(server: Server) {
+      this.list = this.list.map((s) => (s.id === server.id ? server : s));
+    },
     async remove(id: string) {
       await api.deleteServer(id);
       this.list = this.list.filter((s) => s.id !== id);

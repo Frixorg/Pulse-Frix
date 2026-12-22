@@ -302,3 +302,100 @@ func TestTelegramErrorsNeverCarryTheToken(t *testing.T) {
 		t.Fatalf("token leaked or no error: %v", err)
 	}
 }
+
+func has(msgs []string, want string) bool {
+	return strings.Contains(strings.Join(msgs, "\n--\n"), want)
+}
+
+func joined(user, chat int64, canPost bool) telegram.Update {
+	return telegram.Update{Membership: &telegram.MemberUpdate{
+		Chat: telegram.Chat{ID: chat, Type: "channel", Title: "Status"}, From: telegram.User{ID: user},
+		New: telegram.Member{Status: "administrator", CanPostMessages: canPost}}}
+}
+
+func dm(user int64, text string) telegram.Update {
+	return telegram.Update{Message: &telegram.Message{
+		Chat: telegram.Chat{ID: user, Type: "private", FirstName: "Ann"}, From: &telegram.User{ID: user, FirstName: "Ann"}, Text: text}}
+}
+
+// Adding the bot to a channel must never be met with silence.
+func TestTelegramGuidesAfterBeingAdded(t *testing.T) {
+	s, fake, st, org := newTelegramTest(t)
+	ctx, tg := context.Background(), s.telegram
+	tg.handleUpdate(ctx, joined(7, -50, true))
+	if got := fake.take(); len(got) != 1 || !strings.Contains(got[0], "One step left") {
+		t.Fatalf("no guidance in the channel: %q", got)
+	}
+	// The person then opens the bot from Pulse, and picks that channel.
+	p, _ := tg.startLink(org, "owner@example.com")
+	tg.handleUpdate(ctx, dm(7, "/start "+p.Code))
+	if got := fake.take(); !has(got, "Where should I send") {
+		t.Fatalf("bot did not ask where: %q", got)
+	}
+	if v := tg.pendingFor(org); v == nil || v.UserName != "Ann" {
+		t.Fatalf("dashboard cannot see the bot was opened: %+v", v)
+	}
+	// Somebody else pressing a button gets nothing.
+	tg.handleUpdate(ctx, telegram.Update{Callback: &telegram.Callback{From: telegram.User{ID: 8}, Data: "use:-50"}})
+	if _, err := st.GetTelegramLink(org); err == nil {
+		t.Fatal("a stranger connected the chat")
+	}
+	tg.handleUpdate(ctx, telegram.Update{Callback: &telegram.Callback{From: telegram.User{ID: 7}, Data: "use:-50"}})
+	if l, err := st.GetTelegramLink(org); err != nil || l.ChatID != -50 || l.ChatTitle != "Status" {
+		t.Fatalf("not connected: %+v %v", l, err)
+	}
+	if got := fake.take(); !has(got, "Connected to Pulse") || !has(got, "no alert rules yet") || !has(got, "Server status") {
+		t.Fatalf("welcome incomplete: %q", got)
+	}
+}
+
+func TestTelegramConnectsOnJoin(t *testing.T) {
+	s, fake, st, org := newTelegramTest(t)
+	ctx, tg := context.Background(), s.telegram
+	p, _ := tg.startLink(org, "owner@example.com")
+	tg.handleUpdate(ctx, dm(7, "/start "+p.Code))
+	fake.take()
+
+	tg.handleUpdate(ctx, joined(9, -60, true)) // a different person's channel
+	if _, err := st.GetTelegramLink(org); err == nil {
+		t.Fatal("connected somebody else's channel")
+	}
+	fake.take()
+	tg.handleUpdate(ctx, joined(7, -61, false))
+	if got := fake.take(); !has(got, "not allowed to post") {
+		t.Fatalf("missing permission was not explained: %q", got)
+	}
+	tg.handleUpdate(ctx, joined(7, -61, true))
+	if l, err := st.GetTelegramLink(org); err != nil || l.ChatID != -61 {
+		t.Fatalf("not connected after permission was granted: %v", err)
+	}
+	fake.take()
+
+	// Connected channels are left alone, and removal is reported.
+	tg.handleUpdate(ctx, telegram.Update{ChannelPost: &telegram.Message{Chat: telegram.Chat{ID: -61, Type: "channel"}, Text: "PULSE-OLD and chatter"}})
+	if got := fake.take(); len(got) != 0 {
+		t.Fatalf("talked over a connected channel: %q", got)
+	}
+	gone := joined(7, -61, false)
+	gone.Membership.New.Status = "kicked"
+	tg.handleUpdate(ctx, gone)
+	if l, _ := st.GetTelegramLink(org); !strings.Contains(l.LastError, "removed") {
+		t.Fatalf("removal not reported: %+v", l)
+	}
+}
+
+func TestTelegramExpiredCodeGetsAnAnswer(t *testing.T) {
+	s, fake, _, _ := newTelegramTest(t)
+	post := telegram.Update{ChannelPost: &telegram.Message{Chat: telegram.Chat{ID: -5, Type: "channel"}, Text: "PULSE-GONE"}}
+	s.telegram.handleUpdate(context.Background(), post)
+	s.telegram.handleUpdate(context.Background(), post)
+	if got := fake.take(); len(got) != 1 || !strings.Contains(got[0], "expired") {
+		t.Fatalf("want one answer, got %q", got)
+	}
+	post.ChannelPost.Text = "just talking"
+	post.ChannelPost.Chat.ID = -6
+	s.telegram.handleUpdate(context.Background(), post)
+	if got := fake.take(); len(got) != 0 {
+		t.Fatalf("answered ordinary chatter: %q", got)
+	}
+}

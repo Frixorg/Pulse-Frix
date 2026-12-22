@@ -27,11 +27,24 @@ func (s *Server) handleDomains(w http.ResponseWriter, r *http.Request) {
 		Fail(w, r, http.StatusNotFound, CodeNotFound, "no domains discovered yet")
 		return
 	}
+	JSON(w, http.StatusOK, Page{Data: s.domains(snap)})
+}
 
-	// Index TLS certificates by common name for enrichment.
+// domains lists every domain the server's reverse proxies publish, once each.
+func (s *Server) domains(snap *agentSnapshot) []domainView {
+	// Index TLS certificates by every name they cover. The common name wins, so
+	// a domain's own certificate is preferred over one that merely includes it.
 	certByName := map[string]agentResource{}
-	for _, c := range s.resourcesOfType(snap, "tls_certificate") {
+	certs := s.resourcesOfType(snap, "tls_certificate")
+	for _, c := range certs {
 		certByName[c.Name] = c
+	}
+	for _, c := range certs {
+		for _, n := range toStringSlice(c.Attributes["dns_names"]) {
+			if _, ok := certByName[n]; !ok {
+				certByName[n] = c
+			}
+		}
 	}
 
 	var out []domainView
@@ -59,7 +72,11 @@ func (s *Server) handleDomains(w http.ResponseWriter, r *http.Request) {
 			scheme = "https"
 		}
 		dv.URL = scheme + "://" + fqdn
-		if cert, ok := certByName[fqdn]; ok {
+		cert, ok := certByName[fqdn]
+		if _, parent, sub := strings.Cut(fqdn, "."); !ok && sub {
+			cert, ok = certByName["*."+parent]
+		}
+		if ok {
 			dv.TLS = true
 			dv.Health = cert.Health
 			if v, ok := cert.Attributes["days_left"].(float64); ok {
@@ -112,7 +129,7 @@ func (s *Server) handleDomains(w http.ResponseWriter, r *http.Request) {
 	if out == nil {
 		out = []domainView{}
 	}
-	JSON(w, http.StatusOK, Page{Data: out})
+	return out
 }
 
 // traefikHostRule matches Host(`a.example.com`, `b.example.com`) in a Traefik

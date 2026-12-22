@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, watch, onMounted } from "vue";
+import { computed, ref, watch, onMounted } from "vue";
 import { api } from "@/api/client";
 import type { ServerSummary, Topology, MetricSeries, Resource } from "@/api/types";
 import PageHeader from "@/components/PageHeader.vue";
@@ -8,11 +8,17 @@ import MetricChart from "@/components/charts/MetricChart.vue";
 import TopologyGraph from "@/components/topology/TopologyGraph.vue";
 import HealthBadge from "@/components/status/HealthBadge.vue";
 import RefreshButton from "@/components/RefreshButton.vue";
+import ServerName from "@/components/ServerName.vue";
+import { useServersStore } from "@/stores/servers";
+import { serverName } from "@/lib/servers";
 import { bytes, uptime, tone } from "@/lib/format";
 
 const props = defineProps<{ id: string }>();
 
 const RANGES = ["1h", "6h", "24h", "7d", "30d"];
+
+const store = useServersStore();
+const server = computed(() => store.list.find((s) => s.id === props.id) ?? summary.value?.server);
 
 const summary = ref<ServerSummary | null>(null);
 const topology = ref<Topology | null>(null);
@@ -71,7 +77,8 @@ watch(range, loadCharts);
 
 <template>
   <div>
-    <PageHeader :title="summary?.server.hostname || 'Server'" subtitle="Server detail">
+    <PageHeader :title="serverName(server)" :subtitle="server?.name && server.hostname ? server.hostname : 'Server detail'">
+      <template v-if="server" #title><ServerName :server="server" /></template>
       <template #actions>
         <div class="head-actions">
           <HealthBadge :status="summary?.health" />

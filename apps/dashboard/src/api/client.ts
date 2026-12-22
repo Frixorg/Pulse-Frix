@@ -13,6 +13,7 @@ import type {
   SetupStatus,
   Resource,
   DomainView,
+  SiteCheck,
   InventoryResponse,
   ServiceAuditResponse,
   SecurityAudit,
@@ -130,6 +131,8 @@ export const api = {
   servers: () => request<Page<Server>>("/servers"),
   server: (id: string) => request<Server>(`/servers/${id}`),
   summary: (id: string) => request<ServerSummary>(`/servers/${id}/summary`),
+  renameServer: (id: string, name: string) =>
+    request<Server>(`/servers/${id}`, { method: "PATCH", body: JSON.stringify({ name }) }),
   deleteServer: (id: string) => request<{ status: string }>(`/servers/${id}`, { method: "DELETE" }),
 
   // discovery-derived
@@ -140,6 +143,10 @@ export const api = {
   databases: (id: string) => request<Page<Resource>>(`/servers/${id}/databases`),
   applications: (id: string) => request<Page<Resource>>(`/servers/${id}/applications`),
   domains: (id: string) => request<Page<DomainView>>(`/servers/${id}/domains`),
+  checkDomain: (id: string, fqdn: string, fresh = false) =>
+    request<SiteCheck>(`/servers/${id}/domains/${encodeURIComponent(fqdn)}/check${fresh ? "?fresh=1" : ""}`),
+  domainImage: (id: string, fqdn: string, kind: "icon" | "cover") =>
+    `/api/v1/servers/${id}/domains/${encodeURIComponent(fqdn)}/image?kind=${kind}`,
   inventory: (id: string) => request<InventoryResponse>(`/servers/${id}/inventory`),
   serviceAudit: (id: string) => request<ServiceAuditResponse>(`/servers/${id}/service-audit`),
   security: (id: string) => request<SecurityAudit>(`/servers/${id}/security`),

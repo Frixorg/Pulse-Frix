@@ -2,6 +2,7 @@
 import { computed } from "vue";
 import type { Resource } from "@/api/types";
 import { bytes } from "@/lib/format";
+import { tintOf } from "@/lib/tint";
 import { healthTone, isRunning, needsAttention, pct, ports, total } from "@/lib/resources";
 
 // One project as a flat, minimal shipping container: a tinted box with fine
@@ -9,12 +10,7 @@ import { healthTone, isRunning, needsAttention, pct, ports, total } from "@/lib/
 const props = defineProps<{ name: string; items: Resource[]; open: boolean }>();
 defineEmits<{ (e: "toggle"): void }>();
 
-const TINTS = ["#f0885c", "#5b9df5", "#4cc38a", "#d9a93a", "#e0709a", "#3fb8c4", "#9a86f0", "#8b9bb0"];
-const tint = computed(() => {
-  let h = 7;
-  for (const c of props.name) h = (h * 31 + c.charCodeAt(0)) >>> 0;
-  return TINTS[h % TINTS.length];
-});
+const tint = computed(() => tintOf(props.name));
 const running = computed(() => props.items.filter(isRunning).length);
 const bad = computed(() => props.items.filter(needsAttention).length);
 const cpu = computed(() => total(props.items, "cpu_percent"));

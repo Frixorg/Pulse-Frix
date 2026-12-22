@@ -62,6 +62,7 @@ type Server struct {
 	OrgID      string    `json:"org_id"`
 	ServerID   string    `json:"server_id"` // public opaque id
 	Hostname   string    `json:"hostname"`
+	Name       string    `json:"name"` // chosen by the operator; may be empty
 	Mode       string    `json:"mode"`
 	Status     Health    `json:"status"`
 	LastSeenAt time.Time `json:"last_seen_at"`

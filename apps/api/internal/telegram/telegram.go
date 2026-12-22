@@ -89,14 +89,52 @@ func (c Chat) DisplayName() string {
 // Message is the subset of a message Pulse reads.
 type Message struct {
 	Chat Chat   `json:"chat"`
+	From *User  `json:"from"` // absent for channel posts
+	Date int64  `json:"date"`
 	Text string `json:"text"`
+}
+
+// User is the person behind a message, a button press or a membership change.
+type User struct {
+	ID        int64  `json:"id"`
+	FirstName string `json:"first_name"`
+}
+
+// Member is the bot's standing in a chat.
+type Member struct {
+	Status          string `json:"status"`
+	CanPostMessages bool   `json:"can_post_messages"`
+}
+
+// MemberUpdate says the bot was added to, changed in or removed from a chat.
+type MemberUpdate struct {
+	Chat Chat   `json:"chat"`
+	From User   `json:"from"`
+	Date int64  `json:"date"`
+	New  Member `json:"new_chat_member"`
+}
+
+// Callback is a press of an inline button.
+type Callback struct {
+	ID   string `json:"id"`
+	From User   `json:"from"`
+	Data string `json:"data"`
+}
+
+// Button is one inline button: a link, or data sent back to the bot.
+type Button struct {
+	Text string `json:"text"`
+	URL  string `json:"url,omitempty"`
+	Data string `json:"callback_data,omitempty"`
 }
 
 // Update is one incoming event.
 type Update struct {
-	ID          int64    `json:"update_id"`
-	Message     *Message `json:"message"`
-	ChannelPost *Message `json:"channel_post"`
+	ID          int64         `json:"update_id"`
+	Message     *Message      `json:"message"`
+	ChannelPost *Message      `json:"channel_post"`
+	Membership  *MemberUpdate `json:"my_chat_member"`
+	Callback    *Callback     `json:"callback_query"`
 }
 
 // Any returns whichever message the update carries, or nil.
@@ -122,19 +160,33 @@ func (c *Client) GetUpdates(ctx context.Context, offset int64, wait time.Duratio
 	err := c.call(ctx, "getUpdates", map[string]any{
 		"offset":          offset,
 		"timeout":         int(wait.Seconds()),
-		"allowed_updates": []string{"message", "channel_post"},
+		"allowed_updates": []string{"message", "channel_post", "my_chat_member", "callback_query"},
 	}, &out, wait+10*time.Second)
 	return out, err
 }
 
-// SendMessage posts an HTML-formatted message to a chat.
-func (c *Client) SendMessage(ctx context.Context, chatID int64, html string) error {
-	return c.call(ctx, "sendMessage", map[string]any{
+// SendMessage posts an HTML-formatted message to a chat, with one inline button
+// per row.
+func (c *Client) SendMessage(ctx context.Context, chatID int64, html string, buttons ...Button) error {
+	params := map[string]any{
 		"chat_id":              chatID,
 		"text":                 html,
 		"parse_mode":           "HTML",
 		"link_preview_options": map[string]any{"is_disabled": true},
-	}, nil, 10*time.Second)
+	}
+	if len(buttons) > 0 {
+		rows := make([][]Button, len(buttons))
+		for i, b := range buttons {
+			rows[i] = []Button{b}
+		}
+		params["reply_markup"] = map[string]any{"inline_keyboard": rows}
+	}
+	return c.call(ctx, "sendMessage", params, nil, 10*time.Second)
+}
+
+// AnswerCallback stops the spinner on a pressed button, with an optional note.
+func (c *Client) AnswerCallback(ctx context.Context, id, note string) error {
+	return c.call(ctx, "answerCallbackQuery", map[string]any{"callback_query_id": id, "text": note}, nil, 10*time.Second)
 }
 
 func (c *Client) call(ctx context.Context, method string, params any, out any, timeout time.Duration) error {

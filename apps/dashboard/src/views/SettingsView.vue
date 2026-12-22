@@ -7,6 +7,7 @@ import { api, ApiError } from "@/api/client";
 import type { AccountSession, AuditEntry, Profile, TelegramState } from "@/api/types";
 import PageHeader from "@/components/PageHeader.vue";
 import PasswordField from "@/components/PasswordField.vue";
+import ServerName from "@/components/ServerName.vue";
 import ToggleSwitch from "@/components/ToggleSwitch.vue";
 import UserAvatar from "@/components/UserAvatar.vue";
 import { timeAgo } from "@/lib/format";
@@ -391,7 +392,7 @@ async function changePassword() {
         <div class="h-row"><h3>Connected servers</h3><RouterLink class="btn btn-glass" :to="{ name: 'servers' }">Manage servers</RouterLink></div>
         <ul class="rows">
           <li v-for="x in servers.list" :key="x.id">
-            <div><b>{{ x.hostname || x.server_id }}</b><span>{{ x.last_seen_at ? `Last seen ${timeAgo(x.last_seen_at)}` : "Not seen yet" }}</span></div>
+            <div><b><ServerName :server="x" /></b><span>{{ x.last_seen_at ? `Last seen ${timeAgo(x.last_seen_at)}` : "Not seen yet" }}</span></div>
             <RouterLink class="btn btn-glass" :to="{ name: 'server-detail', params: { id: x.id } }">Open</RouterLink>
           </li>
         </ul>

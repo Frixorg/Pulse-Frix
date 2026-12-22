@@ -20,12 +20,14 @@ type telegramChatView struct {
 }
 
 type telegramPendingView struct {
-	Code       string    `json:"code"`
-	ExpiresAt  time.Time `json:"expires_at"`
-	Error      string    `json:"error,omitempty"`
-	ChannelURL string    `json:"channel_url"`
-	GroupURL   string    `json:"group_url"`
-	DirectURL  string    `json:"direct_url"`
+	Code      string    `json:"code"`
+	ExpiresAt time.Time `json:"expires_at"`
+	Error     string    `json:"error,omitempty"`
+	// StartedBy is the Telegram name of whoever opened the bot with the code.
+	StartedBy  string `json:"started_by,omitempty"`
+	ChannelURL string `json:"channel_url"`
+	GroupURL   string `json:"group_url"`
+	DirectURL  string `json:"direct_url"`
 }
 
 type telegramView struct {
@@ -57,9 +59,9 @@ func (s *Server) telegramView(r *http.Request) telegramView {
 	if pend := s.telegram.pendingFor(p.OrgID); pend != nil && v.BotUsername != "" && rbac.Can(p.Role, rbac.AlertManage) {
 		bot := "https://t.me/" + url.PathEscape(v.BotUsername)
 		v.Pending = &telegramPendingView{
-			Code: pend.Code, ExpiresAt: pend.Expires, Error: pend.Err,
-			ChannelURL: bot + "?startchannel&admin=post_messages",
-			GroupURL:   bot + "?startgroup=" + pend.Code,
+			Code: pend.Code, ExpiresAt: pend.Expires, Error: pend.Err, StartedBy: pend.UserName,
+			ChannelURL: addToChannelURL(v.BotUsername),
+			GroupURL:   addToGroupURL(v.BotUsername, pend.Code),
 			DirectURL:  bot + "?start=" + pend.Code,
 		}
 	}

@@ -98,6 +98,7 @@ CRUD scoped to the caller's org; `user.manage` / `org.manage` required for write
 | GET | `/servers` | `server.read` |
 | GET | `/servers/{id}` | `server.read` |
 | GET | `/servers/{id}/summary` | `server.read` — health/CPU/RAM/disk/net/uptime |
+| PATCH | `/servers/{id}` | `server.manage` — `{"name":"Main shop"}`, up to 60 characters; `""` goes back to the hostname |
 | DELETE | `/servers/{id}` | `server.manage` — removes from Pulse only |
 
 ### Agents & enrollment — `/api/v1/agents`
@@ -175,6 +176,11 @@ It usually means the agent could not read `/proc/<pid>/fd`.
 
 `GET /servers/{id}/domains` → DNS, HTTP(S) status, latency, TLS validity + expiry.
 Domain checks pass through the [SSRF guard](./THREAT_MODEL.md#t5-ssrf).
+
+`GET /servers/{id}/domains/{fqdn}/check[?fresh=1]` opens the site and returns status, latency,
+title, certificate, and whether it allows being shown in a frame. `GET …/image?kind=icon|cover`
+serves its icon or share image. Both answer only for domains that server publishes, never reach
+private addresses, and are cached for 5 minutes.
 
 ### Metrics — `/api/v1/metrics`
 

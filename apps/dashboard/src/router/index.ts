@@ -40,7 +40,7 @@ const routes: RouteRecordRaw[] = [
       { path: "servers", name: "servers", component: () => import("@/views/ServersView.vue") },
       { path: "servers/:id", name: "server-detail", component: () => import("@/views/ServerDetailView.vue"), props: true },
       { path: "services", name: "services", component: () => import("@/views/ServicesView.vue") },
-      { path: "containers", name: "containers", component: () => import("@/views/ContainersView.vue") },
+      { path: "containers", redirect: { name: "services" } },
       { path: "runtimes", name: "runtimes", component: () => import("@/views/ApplicationsView.vue") },
       { path: "domains", name: "domains", component: () => import("@/views/DomainsView.vue") },
       { path: "network", name: "network", component: () => import("@/views/NetworkView.vue") },

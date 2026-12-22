@@ -33,6 +33,8 @@ type Memory struct {
 	logHist     map[string][]LogLine              // orgID/serverID -> log history
 	alerts      map[string]*model.Alert           // id -> alert
 	instances   map[string]*model.AlertInstance   // id -> instance
+	identities  map[string][]model.Identity       // userID -> linked providers
+	telegram    map[string]json.RawMessage        // orgID -> link
 	events      []*model.Event
 	audit       []*model.AuditEntry
 }
@@ -57,6 +59,8 @@ func NewMemory() *Memory {
 		logHist:     map[string][]LogLine{},
 		alerts:      map[string]*model.Alert{},
 		instances:   map[string]*model.AlertInstance{},
+		identities:  map[string][]model.Identity{},
+		telegram:    map[string]json.RawMessage{},
 	}
 }
 
@@ -90,19 +94,22 @@ func (m *Memory) SeedOrgOwner(orgName, email, passwordHash string) (*model.Organ
 	return org, user, nil
 }
 
-func (m *Memory) UpsertOIDCUser(provider, subject, email, name string) (*model.User, *model.Membership, error) {
+func (m *Memory) UpsertOIDCUser(provider, subject, email, name, avatarURL string) (*model.User, *model.Membership, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	key := provider + ":" + subject
 
 	// Existing OIDC identity → return it.
 	if uid, ok := m.oidcByKey[key]; ok {
+		m.refreshProfile(uid, name, avatarURL)
 		return m.users[uid], m.memberships[uid], nil
 	}
 	// Existing account by email → link this identity to it.
 	if email != "" {
 		if uid, ok := m.usersByMail[strings.ToLower(email)]; ok {
 			m.oidcByKey[key] = uid
+			m.linkIdentity(uid, provider)
+			m.refreshProfile(uid, name, avatarURL)
 			return m.users[uid], m.memberships[uid], nil
 		}
 	}
@@ -110,9 +117,10 @@ func (m *Memory) UpsertOIDCUser(provider, subject, email, name string) (*model.U
 	// New tenant: org + owner user.
 	orgName := firstNonEmpty(name, email, "Personal")
 	org := &model.Organization{ID: auth.NewID("org"), Name: orgName, CreatedAt: time.Now().UTC()}
-	user := &model.User{ID: auth.NewID("usr"), Email: strings.ToLower(email), Name: name, CreatedAt: time.Now().UTC()}
+	user := &model.User{ID: auth.NewID("usr"), Email: strings.ToLower(email), Name: name, AvatarURL: avatarURL, CreatedAt: time.Now().UTC()}
 	m.orgs[org.ID] = org
 	m.users[user.ID] = user
+	m.linkIdentity(user.ID, provider)
 	if email != "" {
 		m.usersByMail[strings.ToLower(email)] = user.ID
 	}

@@ -15,7 +15,7 @@ Reference implementation: [`apps/dashboard`](../apps/dashboard).
 ## Navigation
 
 ```text
-Dashboard · Servers · Services · Containers · Runtimes · Domains ·
+Dashboard · Servers · Containers & services · Runtimes · Domains ·
 Network · Storage · Databases · Logs · SSH · Alerts · Metrics ·
 Infrastructure · Security · Integrations · Settings
 ```

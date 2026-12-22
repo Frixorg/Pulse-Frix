@@ -13,8 +13,9 @@ import (
 
 // alertEngine holds transient alert-evaluation state (breach timers + currently
 // firing instances). It is in-memory: instances re-derive on the next poll after
-// a restart, which is acceptable for v1. Evaluation is driven lazily by the
-// dashboard polling the instances endpoint.
+// a restart, which is acceptable for v1. Evaluation is driven by the dashboard
+// polling the instances endpoint and, for organisations with a Telegram chat, by
+// the background notifier.
 type alertEngine struct {
 	mu     sync.Mutex
 	breach map[string]time.Time                      // "org|rule|server" -> first breach time
@@ -64,14 +65,16 @@ func parseRule(expr string) (ruleCond, bool) {
 
 // evaluateAlerts re-evaluates every enabled rule for the org against the latest
 // data and updates the in-memory firing set. Called before listing instances.
-func (s *Server) evaluateAlerts(orgID string) {
+// It returns an error, leaving that set untouched, when the rules or servers
+// could not be read.
+func (s *Server) evaluateAlerts(orgID string) error {
 	rules, err := s.store.ListAlerts(orgID)
 	if err != nil {
-		return
+		return err
 	}
 	servers, err := s.store.ListServers(orgID)
 	if err != nil {
-		return
+		return err
 	}
 	now := time.Now().UTC()
 
@@ -81,6 +84,7 @@ func (s *Server) evaluateAlerts(orgID string) {
 		s.alerts.firing[orgID] = map[string]model.AlertInstance{}
 	}
 	active := map[string]bool{}
+	breaching := map[string]bool{}
 
 	for _, rule := range rules {
 		if !rule.Enabled {
@@ -95,9 +99,9 @@ func (s *Server) evaluateAlerts(orgID string) {
 			key := orgID + "|" + rule.ID + "|" + srv.ServerID
 			dedup := rule.ID + ":" + srv.ServerID
 			if !breached {
-				delete(s.alerts.breach, key)
 				continue
 			}
+			breaching[key] = true
 			start, seen := s.alerts.breach[key]
 			if !seen {
 				start = now
@@ -120,12 +124,38 @@ func (s *Server) evaluateAlerts(orgID string) {
 		}
 	}
 
+	// Timers for conditions that cleared, and for rules or servers that no longer
+	// exist or were switched off.
+	for key := range s.alerts.breach {
+		if strings.HasPrefix(key, orgID+"|") && !breaching[key] {
+			delete(s.alerts.breach, key)
+		}
+	}
 	// Anything not active any more has recovered — drop it.
 	for dedup := range s.alerts.firing[orgID] {
 		if !active[dedup] {
 			delete(s.alerts.firing[orgID], dedup)
 		}
 	}
+	return nil
+}
+
+// alertState returns the firing alerts and every breaching condition, including
+// those still inside their "for N seconds" window, both by dedup key.
+func (s *Server) alertState(orgID string) (map[string]model.AlertInstance, map[string]bool) {
+	s.alerts.mu.Lock()
+	defer s.alerts.mu.Unlock()
+	firing := make(map[string]model.AlertInstance, len(s.alerts.firing[orgID]))
+	for k, v := range s.alerts.firing[orgID] {
+		firing[k] = v
+	}
+	breaching := map[string]bool{}
+	for key := range s.alerts.breach {
+		if rest, ok := strings.CutPrefix(key, orgID+"|"); ok {
+			breaching[strings.Replace(rest, "|", ":", 1)] = true
+		}
+	}
+	return firing, breaching
 }
 
 // firingInstances returns a snapshot of the org's currently-firing alerts.

@@ -13,7 +13,10 @@ type Principal struct {
 	UserID string
 	OrgID  string
 	Email  string
-	Role   model.Role
+	Name   string
+	// AvatarURL is the provider's photo address; it never leaves the API.
+	AvatarURL string
+	Role      model.Role
 	// HasPassword is false for an identity-provider account that has never set
 	// one. The dashboard uses it to decide whether password management applies
 	// at all: on Pulse Cloud people sign in with Google or Telegram and have no

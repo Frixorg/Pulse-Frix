@@ -1,34 +1,23 @@
 <script setup lang="ts">
-import { ref, onMounted } from "vue";
+import { ref, onMounted, onBeforeUnmount } from "vue";
+import { setThemePref } from "@/lib/theme";
 
 const isLight = ref(false);
-const props = defineProps({
-  showLabel: { type: Boolean, default: true },
-});
+withDefaults(defineProps<{ showLabel?: boolean }>(), { showLabel: true });
 
-function apply(light: boolean) {
-  const root = document.documentElement;
-  root.classList.toggle("light", light);
-  root.classList.toggle("dark", !light);
-  // The phone's status and navigation bars follow the theme too.
-  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", light ? "#eef1f6" : "#06070a");
-  try {
-    localStorage.setItem("pulse-theme", light ? "light" : "dark");
-  } catch {
-    /* ignore */
-  }
-  // Let canvas-based views (ECharts) re-render with a theme-appropriate palette.
-  window.dispatchEvent(new Event("pulse-theme"));
-}
-
-function toggle() {
-  isLight.value = !isLight.value;
-  apply(isLight.value);
-}
-
-onMounted(() => {
+function sync() {
   isLight.value = document.documentElement.classList.contains("light");
+}
+function toggle() {
+  setThemePref(isLight.value ? "dark" : "light");
+}
+
+// The theme can also change from Settings or from the system.
+onMounted(() => {
+  sync();
+  window.addEventListener("pulse-theme", sync);
 });
+onBeforeUnmount(() => window.removeEventListener("pulse-theme", sync));
 </script>
 
 <template>

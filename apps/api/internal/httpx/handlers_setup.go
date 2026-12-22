@@ -112,7 +112,7 @@ func (s *Server) handleSetupComplete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := s.issueSession(w, org.ID, user.ID); err != nil {
+	if err := s.issueSession(w, r, org.ID, user.ID); err != nil {
 		// The account exists and is usable; only the auto-login failed.
 		s.audit.Record(org.ID, email, "setup.complete", "success", clientIP(r), nil)
 		Fail(w, r, http.StatusInternalServerError, CodeInternal, "account created, but the session could not be started — please sign in")
@@ -120,5 +120,5 @@ func (s *Server) handleSetupComplete(w http.ResponseWriter, r *http.Request) {
 	}
 	s.audit.Record(org.ID, email, "setup.complete", "success", clientIP(r), nil)
 	s.logger.Info("setup: administrator provisioned via wizard", "email", email)
-	JSON(w, http.StatusCreated, sessionPayload(email, model.RoleOwner, true))
+	JSON(w, http.StatusCreated, sessionPayload(principalOf(user, &model.Membership{OrgID: org.ID, UserID: user.ID, Role: model.RoleOwner})))
 }

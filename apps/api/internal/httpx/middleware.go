@@ -123,13 +123,8 @@ func Authenticate(st store.Store) Middleware {
 				if sess, err := st.GetSession(auth.HashToken(cookie.Value)); err == nil {
 					if u, err := st.GetUser(sess.OrgID, sess.UserID); err == nil {
 						mem, _ := st.GetMembership(sess.OrgID, sess.UserID)
-						p := &auth.Principal{
-						UserID:      u.ID,
-						OrgID:       sess.OrgID,
-						Email:       u.Email,
-						Role:        roleOf(mem),
-						HasPassword: u.PasswordHash != "",
-					}
+						p := principalOf(u, mem)
+						p.OrgID = sess.OrgID
 						r = r.WithContext(auth.WithPrincipal(r.Context(), p))
 					}
 				}
@@ -250,6 +245,22 @@ func clientIP(r *http.Request) string {
 		return r.RemoteAddr
 	}
 	return host
+}
+
+// principalOf builds the caller's identity from their user row and membership.
+func principalOf(u *model.User, mem *model.Membership) *auth.Principal {
+	p := &auth.Principal{
+		UserID:      u.ID,
+		Email:       u.Email,
+		Name:        u.Name,
+		AvatarURL:   u.AvatarURL,
+		Role:        roleOf(mem),
+		HasPassword: u.PasswordHash != "",
+	}
+	if mem != nil {
+		p.OrgID = mem.OrgID
+	}
+	return p
 }
 
 // roleOf extracts the role from a membership, defaulting to viewer.

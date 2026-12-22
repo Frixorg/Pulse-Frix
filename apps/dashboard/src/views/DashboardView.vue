@@ -3,11 +3,12 @@ import { ref, watch, computed, onMounted, onBeforeUnmount } from "vue";
 import { storeToRefs } from "pinia";
 import { useServersStore } from "@/stores/servers";
 import { api } from "@/api/client";
-import type { ServerSummary, EventItem, MetricSeries } from "@/api/types";
+import type { ServerSummary, EventItem, MetricSeries, Topology, Resource } from "@/api/types";
 import PageHeader from "@/components/PageHeader.vue";
 import StatCard from "@/components/cards/StatCard.vue";
 import MetricChart from "@/components/charts/MetricChart.vue";
 import HealthBadge from "@/components/status/HealthBadge.vue";
+import TopologyGraph from "@/components/topology/TopologyGraph.vue";
 import OnboardingConnect from "@/components/OnboardingConnect.vue";
 import { bytes, uptime, tone, timeAgo } from "@/lib/format";
 
@@ -57,9 +58,34 @@ async function load() {
   }
 }
 
+// The map only changes when something is deployed or removed, so it refreshes
+// far less often than the numbers.
+const TOPOLOGY_MS = 60_000;
+const topology = ref<Topology | null>(null);
+const services = ref<Resource[]>([]);
+const topologyLoading = ref(true);
+let topologyAt = 0;
+
+async function loadTopology() {
+  const id = selected.value?.id;
+  if (!id) return;
+  topologyAt = Date.now();
+  try {
+    const [t, s] = await Promise.all([api.topology(id), api.services(id)]);
+    if (id !== selected.value?.id) return; // switched servers meanwhile
+    topology.value = t;
+    services.value = s.data ?? [];
+  } catch {
+    /* keep the last map; the next refresh tries again */
+  } finally {
+    if (id === selected.value?.id) topologyLoading.value = false;
+  }
+}
+
 // A VPS that just enrolled (or went away) should appear without a reload.
 async function tick() {
   await servers.load().catch(() => undefined);
+  if (Date.now() - topologyAt > TOPOLOGY_MS) loadTopology();
   await load();
 }
 
@@ -70,6 +96,7 @@ function onVisibility() {
 
 onMounted(() => {
   load();
+  loadTopology();
   timer = window.setInterval(() => {
     if (document.visibilityState === "visible") tick();
   }, POLL_MS);
@@ -81,9 +108,15 @@ onBeforeUnmount(() => {
   document.removeEventListener("visibilitychange", onVisibility);
 });
 
-watch(selected, () => {
+// The store replaces its server objects on every poll; only a different server
+// is a reason to start over.
+watch(() => selected.value?.id, () => {
   firstLoad.value = true;
+  topology.value = null;
+  services.value = [];
+  topologyLoading.value = true;
   load();
+  loadTopology();
 });
 </script>
 
@@ -148,6 +181,8 @@ watch(selected, () => {
         <MetricChart title="CPU (1h)" :series="cpu" unit="%" :loading="firstLoad" loading-label="1h" />
         <MetricChart title="Memory (1h)" :series="mem" unit="%" :loading="firstLoad" loading-label="1h" />
       </div>
+
+      <div class="mb-3"><TopologyGraph :topology="topology" :resources="services" :loading="topologyLoading" /></div>
 
       <div class="card">
         <div class="card-title">Recent events</div>

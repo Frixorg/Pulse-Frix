@@ -45,6 +45,17 @@ DATABASE_URL=postgres://user:***REDACTED***@host/db
 Redaction covers connection strings, secret-like env names, PEM blocks, JWTs, cloud
 credentials, and common token formats.
 
+## Telegram alerts
+
+Nothing is sent to Telegram until someone with permission to manage alerts connects
+a chat. From then on Pulse posts to that chat: alert names and what triggered them,
+server hostnames, CPU/RAM/disk percentages, and container counts. Everyone in the
+chat can read them. Disconnecting stops it at once. See [TELEGRAM.md](./TELEGRAM.md).
+
+The profile photo and name come from the account you sign in with (Google or
+Telegram). Pulse stores the photo's address and serves the image itself, so other
+sites are not contacted by your browser.
+
 ## Data control
 
 - **Self-hosted:** you own all data; retention is configurable; `pulse uninstall`

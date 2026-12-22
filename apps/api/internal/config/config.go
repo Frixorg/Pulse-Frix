@@ -45,6 +45,11 @@ type Config struct {
 	// PULSE_SETUP_WIZARD=false to require ADMIN_EMAIL/ADMIN_PASSWORD instead.
 	EnableSetupWizard bool
 
+	// TelegramBotToken enables Telegram alert delivery. It is a secret and comes
+	// only from the environment. TelegramAPIURL overrides api.telegram.org.
+	TelegramBotToken string
+	TelegramAPIURL   string
+
 	// Public base URL (used to build OIDC redirect URIs), e.g. https://pulse.frix.me.
 	PublicURL string
 	// OIDC providers configured from the environment (Google, Telegram, ...).
@@ -104,6 +109,9 @@ func Load() *Config {
 		EnableAutoUpdate:     boolEnv("ENABLE_AUTO_UPDATE", false),
 		EnableSSHConsole:     boolEnv("PULSE_SSH_CONSOLE", true),
 		EnableSetupWizard:    boolEnv("PULSE_SETUP_WIZARD", true),
+
+		TelegramBotToken: env("TELEGRAM_BOT_TOKEN", ""),
+		TelegramAPIURL:   env("TELEGRAM_API_URL", ""),
 	}
 
 	// Public URL for OIDC redirects: explicit PULSE_PUBLIC_URL, else derived
@@ -131,7 +139,7 @@ func Load() *Config {
 			Issuer:       env("TELEGRAM_ISSUER", "https://oauth.telegram.org"),
 			ClientID:     id,
 			ClientSecret: env("TELEGRAM_CLIENT_SECRET", ""),
-			Scopes:       splitCSV(env("TELEGRAM_SCOPES", "openid")),
+			Scopes:       splitCSV(env("TELEGRAM_SCOPES", "openid,profile")),
 		})
 	}
 	return c

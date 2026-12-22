@@ -52,6 +52,11 @@
   --pulse-accent: #4f7a00; /* darker lime for contrast on light */
   --pulse-accent-ink: #f4ffd6;
 
+  /* status, dark enough to read as text on white */
+  --pulse-healthy: #0b7f57;
+  --pulse-degraded: #9a5b00;
+  --pulse-down: #c42b2b;
+
   --pulse-solid: #ffffff;
   --pulse-solid-2: #f0f3f8;
   --pulse-shadow: 0 16px 40px rgba(15, 20, 30, 0.10);

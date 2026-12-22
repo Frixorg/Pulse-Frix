@@ -64,13 +64,13 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	user, mem, err := s.store.UpsertOIDCUser(claims.Provider, claims.Subject, claims.Email, claims.Name)
+	user, mem, err := s.store.UpsertOIDCUser(claims.Provider, claims.Subject, claims.Email, claims.Name, claims.Picture)
 	if err != nil || mem == nil || user == nil {
 		s.logger.Error("oidc user upsert failed", "provider", name, "error", err)
 		http.Redirect(w, r, "/login?error=account_error", http.StatusFound)
 		return
 	}
-	if err := s.issueSession(w, mem.OrgID, user.ID); err != nil {
+	if err := s.issueSession(w, r, mem.OrgID, user.ID); err != nil {
 		s.logger.Error("oidc session failed", "error", err)
 		http.Redirect(w, r, "/login?error=session_error", http.StatusFound)
 		return

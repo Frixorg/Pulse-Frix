@@ -1,0 +1,187 @@
+// Package telegram is a minimal, standard-library Telegram Bot API client. It
+// covers only what Pulse needs: identify the bot, read updates while a chat is
+// being linked, and send messages.
+//
+// The bot token is part of every request URL, so transport errors are unwrapped
+// before they are returned: a *url.Error would otherwise print the token into
+// logs and API responses.
+package telegram
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+)
+
+// DefaultBaseURL is the public Bot API. It can be pointed at a self-hosted Bot
+// API server where api.telegram.org is unreachable.
+const DefaultBaseURL = "https://api.telegram.org"
+
+// Client talks to the Bot API as one bot.
+type Client struct {
+	base  string
+	token string
+	http  *http.Client
+}
+
+// New returns a client, or nil when no token is configured.
+func New(baseURL, token string) *Client {
+	if token == "" {
+		return nil
+	}
+	if baseURL == "" {
+		baseURL = DefaultBaseURL
+	}
+	return &Client{
+		base:  strings.TrimRight(baseURL, "/"),
+		token: token,
+		http: &http.Client{
+			// Never replay a URL that carries the token to another host.
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
+	}
+}
+
+// Error is a request Telegram answered and refused.
+type Error struct {
+	Code        int
+	Description string
+	RetryAfter  time.Duration
+	// MigrateTo is set when a group became a supergroup under a new id.
+	MigrateTo int64
+}
+
+func (e *Error) Error() string { return fmt.Sprintf("telegram: %s (%d)", e.Description, e.Code) }
+
+// Bot identifies the configured bot.
+type Bot struct {
+	ID       int64  `json:"id"`
+	Name     string `json:"first_name"`
+	Username string `json:"username"`
+}
+
+// Chat is where a message came from.
+type Chat struct {
+	ID        int64  `json:"id"`
+	Type      string `json:"type"`
+	Title     string `json:"title"`
+	Username  string `json:"username"`
+	FirstName string `json:"first_name"`
+}
+
+// DisplayName is the title of a channel or group, or the person's name.
+func (c Chat) DisplayName() string {
+	for _, v := range []string{c.Title, c.FirstName, c.Username} {
+		if v != "" {
+			return v
+		}
+	}
+	return "Telegram chat"
+}
+
+// Message is the subset of a message Pulse reads.
+type Message struct {
+	Chat Chat   `json:"chat"`
+	Text string `json:"text"`
+}
+
+// Update is one incoming event.
+type Update struct {
+	ID          int64    `json:"update_id"`
+	Message     *Message `json:"message"`
+	ChannelPost *Message `json:"channel_post"`
+}
+
+// Any returns whichever message the update carries, or nil.
+func (u Update) Any() *Message {
+	if u.ChannelPost != nil {
+		return u.ChannelPost
+	}
+	return u.Message
+}
+
+// GetMe returns the bot behind the token; it fails when the token is invalid.
+func (c *Client) GetMe(ctx context.Context) (*Bot, error) {
+	var b Bot
+	if err := c.call(ctx, "getMe", map[string]any{}, &b, 10*time.Second); err != nil {
+		return nil, err
+	}
+	return &b, nil
+}
+
+// GetUpdates long-polls for messages after offset.
+func (c *Client) GetUpdates(ctx context.Context, offset int64, wait time.Duration) ([]Update, error) {
+	var out []Update
+	err := c.call(ctx, "getUpdates", map[string]any{
+		"offset":          offset,
+		"timeout":         int(wait.Seconds()),
+		"allowed_updates": []string{"message", "channel_post"},
+	}, &out, wait+10*time.Second)
+	return out, err
+}
+
+// SendMessage posts an HTML-formatted message to a chat.
+func (c *Client) SendMessage(ctx context.Context, chatID int64, html string) error {
+	return c.call(ctx, "sendMessage", map[string]any{
+		"chat_id":              chatID,
+		"text":                 html,
+		"parse_mode":           "HTML",
+		"link_preview_options": map[string]any{"is_disabled": true},
+	}, nil, 10*time.Second)
+}
+
+func (c *Client) call(ctx context.Context, method string, params any, out any, timeout time.Duration) error {
+	body, err := json.Marshal(params)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base+"/bot"+c.token+"/"+method, bytes.NewReader(body))
+	if err != nil {
+		return errors.New("telegram: invalid API address or token")
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := c.http.Do(req)
+	if err != nil {
+		var ue *url.Error
+		if errors.As(err, &ue) {
+			err = ue.Err // drops the URL, and the token with it
+		}
+		return fmt.Errorf("could not reach Telegram: %w", err)
+	}
+	defer resp.Body.Close()
+
+	var env struct {
+		OK          bool            `json:"ok"`
+		Result      json.RawMessage `json:"result"`
+		ErrorCode   int             `json:"error_code"`
+		Description string          `json:"description"`
+		Parameters  struct {
+			RetryAfter      int   `json:"retry_after"`
+			MigrateToChatID int64 `json:"migrate_to_chat_id"`
+		} `json:"parameters"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&env); err != nil {
+		return fmt.Errorf("telegram: unexpected response (status %d)", resp.StatusCode)
+	}
+	if !env.OK {
+		return &Error{
+			Code:        env.ErrorCode,
+			Description: env.Description,
+			RetryAfter:  time.Duration(env.Parameters.RetryAfter) * time.Second,
+			MigrateTo:   env.Parameters.MigrateToChatID,
+		}
+	}
+	if out == nil {
+		return nil
+	}
+	return json.Unmarshal(env.Result, out)
+}

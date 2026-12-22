@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted, onBeforeUnmount, watch } from "vue";
+import { computed, ref, onMounted, onBeforeUnmount, watch } from "vue";
 import { storeToRefs } from "pinia";
 import { useServersStore } from "@/stores/servers";
 import { api } from "@/api/client";
@@ -7,10 +7,17 @@ import type { Alert, AlertInstance } from "@/api/types";
 import PageHeader from "@/components/PageHeader.vue";
 import EmptyState from "@/components/EmptyState.vue";
 import HealthBadge from "@/components/status/HealthBadge.vue";
+import TelegramPanel from "@/components/alerts/TelegramPanel.vue";
+import ToggleSwitch from "@/components/ToggleSwitch.vue";
+import { useAuthStore } from "@/stores/auth";
 import { timeAgo } from "@/lib/format";
 
 const servers = useServersStore();
 const { selected } = storeToRefs(servers);
+
+const auth = useAuthStore();
+const canManage = computed(() => auth.can("alert.manage"));
+const actionErr = ref("");
 
 const rules = ref<Alert[]>([]);
 const instances = ref<AlertInstance[]>([]);
@@ -114,19 +121,21 @@ async function save() {
   }
 }
 async function toggle(a: Alert) {
+  actionErr.value = "";
   try {
-    await api.updateAlert(a.id, { ...a, enabled: !a.enabled });
+    await api.updateAlert({ ...a, enabled: !a.enabled });
     await loadRules();
-  } catch {
-    /* ignore */
+  } catch (e) {
+    actionErr.value = e instanceof Error ? e.message : "Could not change the rule";
   }
 }
 async function remove(a: Alert) {
+  actionErr.value = "";
   try {
     await api.deleteAlert(a.id);
     await loadRules();
-  } catch {
-    /* ignore */
+  } catch (e) {
+    actionErr.value = e instanceof Error ? e.message : "Could not delete the rule";
   }
 }
 
@@ -137,7 +146,7 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   if (poll) clearInterval(poll);
 });
-watch(selected, loadContainers);
+watch(() => selected.value?.id, loadContainers);
 </script>
 
 <template>
@@ -145,18 +154,10 @@ watch(selected, loadContainers);
     <PageHeader title="Alerts" subtitle="Thresholds on metrics and containers." />
 
     <div class="bar">
-      <button class="new-alert" type="button" @click="openForm">+ Define an alert</button>
-      <div class="tg" aria-label="Connect to Telegram channel — coming soon">
-        <div class="tg-inner">
-          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-            <path fill="#29a9eb" d="M12 24A12 12 0 1 0 12 0a12 12 0 0 0 0 24z" />
-            <path fill="#fff" d="M5.5 11.8 17 7.3c.5-.2 1 .1.8.9l-2 9.2c-.1.6-.5.7-1 .5l-2.8-2-1.3 1.3c-.2.2-.3.3-.6.3l.2-2.9 5.2-4.7c.2-.2 0-.3-.3-.1L8 13l-2.7-.8c-.6-.2-.6-.6.2-.9z" />
-          </svg>
-          Connect to Telegram channel
-        </div>
-        <span class="tg-badge">Coming soon</span>
-      </div>
+      <button v-if="canManage" class="new-alert" type="button" @click="openForm">+ Define an alert</button>
     </div>
+
+    <TelegramPanel />
 
     <!-- Firing now -->
     <h3 class="sec-title">Firing now</h3>
@@ -177,6 +178,7 @@ watch(selected, loadContainers);
 
     <!-- Rules -->
     <h3 class="sec-title mt">Rules</h3>
+    <p v-if="actionErr" class="err" role="alert">{{ actionErr }}</p>
     <EmptyState v-if="rules.length === 0" title="No rules yet" message="Define an alert to start watching a metric or container." />
     <div v-else class="list">
       <div v-for="a in rules" :key="a.id" class="card rule">
@@ -188,10 +190,8 @@ watch(selected, loadContainers);
           </div>
         </div>
         <div class="rule-actions">
-          <button class="switch" :class="{ on: a.enabled }" :title="a.enabled ? 'Enabled' : 'Disabled'" @click="toggle(a)">
-            <span class="knob"></span>
-          </button>
-          <button class="del" title="Delete" @click="remove(a)">
+          <ToggleSwitch :model-value="a.enabled" :label="`${a.name} enabled`" :disabled="!canManage" @update:model-value="toggle(a)" />
+          <button v-if="canManage" class="del" :aria-label="`Delete ${a.name}`" title="Delete" @click="remove(a)">
             <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2">
               <path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2m2 0v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" />
             </svg>
@@ -296,37 +296,6 @@ watch(selected, loadContainers);
   font-size: 13px;
   cursor: pointer;
 }
-.tg {
-  position: relative;
-  border-radius: 11px;
-  overflow: hidden;
-  user-select: none;
-}
-.tg-inner {
-  display: inline-flex;
-  align-items: center;
-  gap: 9px;
-  padding: 9px 15px;
-  border-radius: 11px;
-  background: rgba(41, 169, 235, 0.12);
-  border: 1px solid rgba(41, 169, 235, 0.3);
-  color: #7ec8f2;
-  font-family: var(--pulse-font-mono);
-  font-size: 13px;
-  filter: blur(1.4px);
-  opacity: 0.75;
-}
-.tg-badge {
-  position: absolute;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  font-size: 11px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  color: var(--pulse-text);
-}
 .sec-title {
   font-family: var(--pulse-font-display);
   font-size: 14px;
@@ -382,32 +351,6 @@ watch(selected, loadContainers);
   display: flex;
   align-items: center;
   gap: 10px;
-}
-.switch {
-  width: 40px;
-  height: 22px;
-  border-radius: 999px;
-  background: var(--pulse-solid-2);
-  border: 1px solid var(--pulse-border);
-  position: relative;
-  cursor: pointer;
-}
-.switch .knob {
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-  background: var(--pulse-text-muted);
-  transition: transform 0.2s, background 0.2s;
-}
-.switch.on {
-  border-color: rgba(199, 245, 66, 0.5);
-}
-.switch.on .knob {
-  transform: translateX(18px);
-  background: var(--pulse-accent);
 }
 .del {
   background: transparent;

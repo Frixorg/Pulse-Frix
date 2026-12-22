@@ -43,6 +43,7 @@ type Claims struct {
 	Email         string
 	EmailVerified bool
 	Name          string
+	Picture       string // profile photo URL, when the provider shares one
 }
 
 // discovery is the subset of the OIDC discovery document we use.
@@ -201,6 +202,7 @@ func (m *Manager) Callback(ctx context.Context, name, code, state string) (*Clai
 			claims.Email = c.Email
 			claims.EmailVerified = c.EmailVerified
 			claims.Name = firstNonEmpty(c.Name, c.PreferredUsername)
+			claims.Picture = c.Picture
 		}
 	}
 	// Fall back to userinfo for anything missing (e.g. providers that omit
@@ -217,6 +219,9 @@ func (m *Manager) Callback(ctx context.Context, name, code, state string) (*Clai
 			if claims.Name == "" {
 				claims.Name = firstNonEmpty(ui.Name, ui.PreferredUsername)
 			}
+			if claims.Picture == "" {
+				claims.Picture = ui.Picture
+			}
 		}
 	}
 	if claims.Subject == "" {
@@ -231,6 +236,7 @@ type idClaims struct {
 	EmailVerified     bool   `json:"email_verified"`
 	Name              string `json:"name"`
 	PreferredUsername string `json:"preferred_username"`
+	Picture           string `json:"picture"`
 }
 
 func (m *Manager) userinfo(ctx context.Context, endpoint, accessToken string) *idClaims {

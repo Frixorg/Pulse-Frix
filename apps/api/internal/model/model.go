@@ -38,12 +38,15 @@ type Organization struct {
 // User is an account. PasswordHash and MFASecret are never serialised to JSON.
 // Email may be empty for identity-provider logins that don't share one.
 type User struct {
-	ID           string    `json:"id"`
-	Email        string    `json:"email"`
-	Name         string    `json:"name,omitempty"`
-	PasswordHash string    `json:"-"`
-	MFASecret    string    `json:"-"`
-	CreatedAt    time.Time `json:"created_at"`
+	ID           string `json:"id"`
+	Email        string `json:"email"`
+	Name         string `json:"name,omitempty"`
+	PasswordHash string `json:"-"`
+	MFASecret    string `json:"-"`
+	// AvatarURL is the profile photo the identity provider reported at the last
+	// sign-in. It is fetched server-side (see handleAvatar), never by the browser.
+	AvatarURL string    `json:"-"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
 // Membership binds a user to an org with a role.
@@ -175,4 +178,8 @@ type Session struct {
 	OrgID      string    `json:"org_id"`
 	CSRFSecret string    `json:"-"`
 	ExpiresAt  time.Time `json:"expires_at"`
+	// CreatedAt is zero for sessions issued before it was recorded.
+	CreatedAt time.Time `json:"created_at"`
+	UserAgent string    `json:"user_agent"`
+	IP        string    `json:"ip"`
 }

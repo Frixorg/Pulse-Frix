@@ -5,6 +5,11 @@ import type {
   Server,
   ServerSummary,
   SessionInfo,
+  Profile,
+  AccountSession,
+  AuditEntry,
+  TelegramState,
+  TelegramSettings,
   SetupStatus,
   Resource,
   DomainView,
@@ -112,6 +117,15 @@ export const api = {
       body: JSON.stringify({ current_password: currentPassword, new_password: newPassword }),
     }),
 
+  profile: () => request<Profile>("/account/profile"),
+  updateProfile: (name: string) =>
+    request<SessionInfo>("/account/profile", { method: "PATCH", body: JSON.stringify({ name }) }),
+  accountSessions: () => request<Page<AccountSession>>("/account/sessions"),
+  /** Pass "others" to sign out every session except this one. */
+  revokeSession: (id: string) =>
+    request<{ revoked: number }>(`/account/sessions/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  auditLog: (limit = 50) => request<Page<AuditEntry>>(`/audit?limit=${limit}`),
+
   // servers
   servers: () => request<Page<Server>>("/servers"),
   server: (id: string) => request<Server>(`/servers/${id}`),
@@ -149,9 +163,22 @@ export const api = {
   // alerts / events
   alerts: () => request<Page<Alert>>("/alerts"),
   createAlert: (body: Partial<Alert>) => request<Alert>("/alerts", { method: "POST", body: JSON.stringify(body) }),
-  updateAlert: (id: string, body: Partial<Alert>) => request<Alert>(`/alerts/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
+  // The API rejects unknown fields, so the row's id and org_id are left out.
+  updateAlert: ({ id, name, expr, severity, for_seconds, cooldown_seconds, enabled }: Omit<Alert, "org_id">) =>
+    request<Alert>(`/alerts/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify({ name, expr, severity, for_seconds, cooldown_seconds, enabled }),
+    }),
   deleteAlert: (id: string) => request<{ status: string }>(`/alerts/${id}`, { method: "DELETE" }),
   alertInstances: () => request<Page<AlertInstance>>("/alerts/instances"),
+  telegram: () => request<TelegramState>("/integrations/telegram"),
+  startTelegramLink: () => request<TelegramState>("/integrations/telegram/link", { method: "POST" }),
+  cancelTelegramLink: () => request<TelegramState>("/integrations/telegram/link", { method: "DELETE" }),
+  updateTelegram: (body: TelegramSettings) =>
+    request<TelegramState>("/integrations/telegram", { method: "PATCH", body: JSON.stringify(body) }),
+  sendTelegram: (kind: "test" | "status") =>
+    request<TelegramState>("/integrations/telegram/send", { method: "POST", body: JSON.stringify({ kind }) }),
+  disconnectTelegram: () => request<TelegramState>("/integrations/telegram", { method: "DELETE" }),
   events: (limit = 50) => request<Page<EventItem>>(`/events?limit=${limit}`),
 
   // ssh console

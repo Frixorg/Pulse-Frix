@@ -124,17 +124,19 @@ func (p *Postgres) SeedOrgOwner(orgName, email, passwordHash string) (*model.Org
 	return org, u, tx.Commit()
 }
 
-func (p *Postgres) UpsertOIDCUser(provider, subject, email, name string) (*model.User, *model.Membership, error) {
+func (p *Postgres) UpsertOIDCUser(provider, subject, email, name, avatarURL string) (*model.User, *model.Membership, error) {
 	// Existing OIDC identity.
 	var uid string
 	err := p.db.QueryRow(`SELECT user_id FROM oidc_identities WHERE provider=$1 AND subject=$2`, provider, subject).Scan(&uid)
 	if err == nil {
+		p.refreshProfile(uid, name, avatarURL)
 		return p.userWithMembership(uid)
 	}
 	// Existing account by email → link identity.
 	if email != "" {
 		if e := p.db.QueryRow(`SELECT id FROM users WHERE email=$1`, strings.ToLower(email)).Scan(&uid); e == nil {
 			_, _ = p.db.Exec(`INSERT INTO oidc_identities(provider,subject,user_id) VALUES($1,$2,$3) ON CONFLICT DO NOTHING`, provider, subject, uid)
+			p.refreshProfile(uid, name, avatarURL)
 			return p.userWithMembership(uid)
 		}
 	}
@@ -155,8 +157,8 @@ func (p *Postgres) UpsertOIDCUser(provider, subject, email, name string) (*model
 	if _, err := tx.Exec(`INSERT INTO organizations(id,name,created_at) VALUES($1,$2,$3)`, org.ID, org.Name, org.CreatedAt); err != nil {
 		return nil, nil, err
 	}
-	u := &model.User{ID: auth.NewID("usr"), Email: strings.ToLower(email), Name: name, CreatedAt: time.Now().UTC()}
-	if _, err := tx.Exec(`INSERT INTO users(id,email,name,password_hash,created_at) VALUES($1,NULLIF($2,''),$3,'',$4)`, u.ID, u.Email, u.Name, u.CreatedAt); err != nil {
+	u := &model.User{ID: auth.NewID("usr"), Email: strings.ToLower(email), Name: name, AvatarURL: avatarURL, CreatedAt: time.Now().UTC()}
+	if _, err := tx.Exec(`INSERT INTO users(id,email,name,password_hash,avatar_url,created_at) VALUES($1,NULLIF($2,''),$3,'',$4,$5)`, u.ID, u.Email, u.Name, u.AvatarURL, u.CreatedAt); err != nil {
 		return nil, nil, err
 	}
 	if _, err := tx.Exec(`INSERT INTO memberships(org_id,user_id,role) VALUES($1,$2,'owner')`, org.ID, u.ID); err != nil {
@@ -202,10 +204,10 @@ func (p *Postgres) GetUser(orgID, userID string) (*model.User, error) {
 	u := &model.User{}
 	// COALESCE guards against NULL email/name for identity-provider users.
 	err := p.db.QueryRow(`
-		SELECT u.id,COALESCE(u.email,''),COALESCE(u.name,''),u.password_hash,u.created_at
+		SELECT u.id,COALESCE(u.email,''),COALESCE(u.name,''),u.password_hash,u.avatar_url,u.created_at
 		FROM users u JOIN memberships m ON m.user_id=u.id
 		WHERE u.id=$1 AND m.org_id=$2`, userID, orgID).
-		Scan(&u.ID, &u.Email, &u.Name, &u.PasswordHash, &u.CreatedAt)
+		Scan(&u.ID, &u.Email, &u.Name, &u.PasswordHash, &u.AvatarURL, &u.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -252,8 +254,8 @@ func (p *Postgres) UpdateUserPassword(orgID, userID, passwordHash string) error 
 }
 
 func (p *Postgres) CreateSession(s *model.Session) error {
-	_, err := p.db.Exec(`INSERT INTO sessions(id,user_id,org_id,csrf_secret,expires_at) VALUES($1,$2,$3,$4,$5)`,
-		s.ID, s.UserID, s.OrgID, s.CSRFSecret, s.ExpiresAt)
+	_, err := p.db.Exec(`INSERT INTO sessions(id,user_id,org_id,csrf_secret,expires_at,created_at,user_agent,ip) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`,
+		s.ID, s.UserID, s.OrgID, s.CSRFSecret, s.ExpiresAt, s.CreatedAt, s.UserAgent, s.IP)
 	return err
 }
 

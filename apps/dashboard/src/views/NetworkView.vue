@@ -11,6 +11,7 @@ import MetricChart from "@/components/charts/MetricChart.vue";
 import RefreshButton from "@/components/RefreshButton.vue";
 import SegControl from "@/components/SegControl.vue";
 import SideDrawer from "@/components/SideDrawer.vue";
+import TrafficFlow from "@/components/network/TrafficFlow.vue";
 import PortJack from "@/components/network/PortJack.vue";
 import { bytes } from "@/lib/format";
 import { healthTone, isRunning, num as maybe, str } from "@/lib/resources";
@@ -61,9 +62,6 @@ const lost = computed(() => sum("rx_errors") + sum("tx_errors") + sum("rx_drops"
 const last = (name: string) => series.value.find((s) => s.name === name)?.points.slice(-1)[0]?.v;
 const rateIn = computed(() => last("net_in"));
 const rateOut = computed(() => last("net_out"));
-const rate = (v?: number) => (v === undefined ? "–" : `${bytes(v)}/s`);
-// Busier lanes move faster: one second at 100 MB/s, about eight when idle.
-const pace = (v?: number) => `${Math.max(1, 9 - Math.log10(Math.max(1, v ?? 1))).toFixed(1)}s`;
 
 const networks = computed(() => {
   const map = new Map<string, Resource[]>();
@@ -131,20 +129,7 @@ watch(
     <EmptyState v-if="loaded && !interfaces.length && !networks.length" title="No interfaces discovered" />
     <template v-else-if="loaded">
       <!-- Traffic right now -->
-      <section class="flow">
-        <div class="end">
-          <svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="17" /><path d="M7 24h34M24 7c-10 9-10 25 0 34M24 7c10 9 10 25 0 34" /></svg>
-          <b>Internet</b>
-        </div>
-        <div class="lanes">
-          <div class="lane in" :style="{ '--t': pace(rateIn) }"><span><b>{{ rate(rateIn) }}</b> in</span><i :class="{ still: !rateIn }"></i></div>
-          <div class="lane out" :style="{ '--t': pace(rateOut) }"><i :class="{ still: !rateOut }"></i><span><b>{{ rate(rateOut) }}</b> out</span></div>
-        </div>
-        <div class="end">
-          <svg viewBox="0 0 48 48" aria-hidden="true"><rect x="8" y="9" width="32" height="9" rx="2.500" /><rect x="8" y="20" width="32" height="9" rx="2.500" /><rect x="8" y="31" width="32" height="9" rx="2.500" /><path d="M13 13.500h.01M13 24.500h.01M13 35.500h.01M20 13.500h14M20 24.500h14M20 35.500h14" /></svg>
-          <b>{{ serverName(selected) }}</b>
-        </div>
-      </section>
+      <TrafficFlow :rate-in="rateIn" :rate-out="rateOut" :name="serverName(selected)" />
       <dl class="totals">
         <div><dt>Received since boot</dt><dd>{{ bytes(sum("rx_bytes")) }}</dd></div>
         <div><dt>Sent since boot</dt><dd>{{ bytes(sum("tx_bytes")) }}</dd></div>
@@ -210,77 +195,6 @@ h2 {
 }
 .sub a {
   color: var(--pulse-accent);
-}
-.flow {
-  display: flex;
-  align-items: center;
-  gap: 20px;
-  padding: 24px 26px;
-  border-radius: 18px;
-  border: 1px solid var(--pulse-border);
-  background: var(--pulse-solid);
-}
-.end {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
-  width: 116px;
-  flex-shrink: 0;
-  font-size: 13px;
-  text-align: center;
-  overflow-wrap: anywhere;
-}
-.end svg {
-  width: 54px;
-  height: 54px;
-  fill: none;
-  stroke: var(--pulse-text);
-  stroke-width: 1.6;
-  stroke-linecap: round;
-}
-.lanes {
-  flex: 1;
-  min-width: 0;
-  display: grid;
-  gap: 14px;
-}
-.lane span {
-  display: block;
-  font-size: 13px;
-  color: var(--pulse-text-muted);
-}
-.lane span b {
-  font-family: var(--pulse-font-display);
-  font-size: 21px;
-  color: var(--pulse-text);
-}
-.lane i {
-  display: block;
-  height: 8px;
-  margin: 6px 0;
-  border-radius: 4px;
-  --lane: var(--pulse-accent);
-  background:
-    linear-gradient(90deg, transparent, var(--lane) 70%, transparent 71%) 0 0 / 72px 100%,
-    color-mix(in srgb, var(--lane) 14%, transparent);
-  animation: run var(--t) linear infinite;
-}
-.out i {
-  --lane: #5b9df5;
-  animation-direction: reverse;
-  background:
-    linear-gradient(270deg, transparent, var(--lane) 70%, transparent 71%) 0 0 / 72px 100%,
-    color-mix(in srgb, var(--lane) 14%, transparent);
-}
-.lane i.still {
-  animation: none;
-  background: color-mix(in srgb, var(--lane) 14%, transparent);
-}
-@keyframes run {
-  to {
-    background-position: 360px 0, 0 0;
-  }
 }
 .totals {
   display: grid;
@@ -448,27 +362,5 @@ dd {
   padding: 11px 0;
   border-bottom: 1px solid var(--pulse-border);
   font-size: 13.5px;
-}
-@media (max-width: 640px) {
-  .flow {
-    gap: 12px;
-    padding: 18px 12px;
-  }
-  .end {
-    width: 68px;
-    font-size: 12px;
-  }
-  .end svg {
-    width: 42px;
-    height: 42px;
-  }
-  .lane span b {
-    font-size: 17px;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .lane i {
-    animation: none;
-  }
 }
 </style>

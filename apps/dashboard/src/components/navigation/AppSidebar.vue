@@ -83,6 +83,7 @@ async function logout() {
       <RouterLink :to="{ name: 'settings' }" class="nav-link" active-class="nav-link-active">
         Settings
       </RouterLink>
+      <RouterLink :to="{ name: 'docs' }" class="nav-link">Docs</RouterLink>
 
       <div class="foot-row">
         <span class="foot-k">Appearance</span>

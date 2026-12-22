@@ -1,5 +1,13 @@
 [
   {
+    "version": "0.3.0",
+    "date": "2026-12-22",
+    "changes": [
+      "Connecting a server is now a short guide that shows each step and tells you when the server has arrived.",
+      "The documentation is part of Pulse, with search, a setup guide that fills in your domain, and a page on how Pulse stays safe."
+    ]
+  },
+  {
     "version": "0.2.0",
     "date": "2026-12-22",
     "changes": [

@@ -176,7 +176,7 @@ It usually means the agent could not read `/proc/<pid>/fd`.
 ### Domains — `/api/v1/domains`
 
 `GET /servers/{id}/domains` → DNS, HTTP(S) status, latency, TLS validity + expiry.
-Domain checks pass through the [SSRF guard](./THREAT_MODEL.md#t5-ssrf).
+Domain checks pass through the [SSRF guard](./THREAT_MODEL.md#t5-ssrf-the-platform-fetches-urls-for-domainhealth-checks).
 
 `GET /servers/{id}/domains/{fqdn}/check[?fresh=1]` opens the site and returns status, latency,
 title, certificate, and whether it allows being shown in a frame. `GET …/image?kind=icon|cover`

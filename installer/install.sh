@@ -457,7 +457,7 @@ report() {
   log ""
   log "${C_GREEN}Existing services modified: 0${C_RESET}"
   log ""
-  log "Next: run '${C_BOLD}pulse doctor${C_RESET}' to verify, or '${C_BOLD}pulse uninstall${C_RESET}' to remove Pulse only."
+  log "Check it any time with '${C_BOLD}docker exec pulse-agent pulse doctor${C_RESET}'. Remove Pulse only with 'sudo bash installer/uninstall.sh'."
 }
 
 # =============================================================================

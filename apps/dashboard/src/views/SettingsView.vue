@@ -487,7 +487,7 @@ async function changePassword() {
         <p class="hint">You are {{ auth.session?.role === "viewer" ? "a" : "an" }} {{ auth.session?.role }}. Your permissions:</p>
         <div class="perms"><span v-for="p in auth.session?.permissions" :key="p">{{ p }}</span></div>
       </section>
-      <section class="block"><h3>Source code and help</h3><p class="hint"><a href="https://github.com/Frixorg/Pulse-Frix" target="_blank" rel="noopener">Frixorg/Pulse-Frix on GitHub</a></p></section>
+      <section class="block"><h3>Source code and help</h3><p class="hint"><RouterLink to="/docs">Documentation</RouterLink></p><p class="hint"><a href="https://github.com/Frixorg/Pulse-Frix" target="_blank" rel="noopener">Frixorg/Pulse-Frix on GitHub</a></p></section>
     </template>
   </div>
 </template>

@@ -117,23 +117,16 @@ the device.
 
 ## First-run experience
 
-```text
-Welcome to Pulse — How would you like to use Pulse?
-  [ Connect to Pulse Cloud ]   [ Self-host Pulse ]
-```
+An account without a server sees one page: a picture of the server's cable on its
+way to Pulse, and three steps of which one is open at a time.
 
-- **Cloud:** login → generate enrollment token → connect VPS → discovery →
-  dashboard.
-- **Self-host:** enter domain → check domain → continue → discovery → dashboard.
+1. **Get into your server:** builds the `ssh` command from the address.
+2. **Check that Docker is there:** with the commands to install it.
+3. **Run the connect command:** the key is already in it, with the time it has left.
 
-Discovery progress, then:
-
-```text
-What would you like to monitor?
-  ☑ System  ☑ Docker  ☑ Nginx  ☑ Domains  ☑ Databases  ☑ Applications
-```
-
-Everything defaults to **safe** monitoring.
+The page notices the server by itself, plugs the cable in and shows what was found.
+A self-hosted Pulse first waits for the server it runs on, which connects without
+any of this. **Add server** on the Servers page is the same guide in a dialog.
 
 ### Permission transparency
 

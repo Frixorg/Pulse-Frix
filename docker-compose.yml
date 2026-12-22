@@ -89,7 +89,9 @@ services:
 
   pulse-dashboard:
     build:
-      context: ./apps/dashboard
+      # The repository root, because docs/ is built into the dashboard too.
+      context: .
+      dockerfile: apps/dashboard/Dockerfile
       # This compose IS the self-hosted stack, so the SPA is built without the
       # marketing landing: "/" goes straight to /app (see vite.config.ts).
       args:

@@ -43,6 +43,10 @@ onMounted(() => {
 });
 onBeforeUnmount(() => clearInterval(poll));
 
+function added() {
+  showAdd.value = false;
+  void refresh();
+}
 const summaries = ref<Record<string, ServerSummary>>({});
 const view = choice("servers-view", ["cards", "table"] as const);
 const alerts = (id: string) => {
@@ -242,7 +246,7 @@ async function removeFromDashboard() {
           <h2 class="modal-title">Add another server</h2>
           <button class="x" aria-label="Close" @click="showAdd = false">✕</button>
         </div>
-        <OnboardingConnect />
+        <OnboardingConnect more @done="added" />
       </div>
     </div>
   </div>

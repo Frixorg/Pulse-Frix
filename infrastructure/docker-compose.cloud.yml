@@ -112,7 +112,9 @@ services:
 
   pulse-dashboard:
     build:
-      context: ../apps/dashboard
+      # The repository root, because docs/ is built into the dashboard too.
+      context: ..
+      dockerfile: apps/dashboard/Dockerfile
     container_name: pulse-dashboard
     restart: unless-stopped
     # Publish the dashboard on a LOCAL port so an existing web server can

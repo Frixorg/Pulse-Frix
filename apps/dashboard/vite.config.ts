@@ -1,6 +1,7 @@
 import { defineConfig } from "vite";
 import vue from "@vitejs/plugin-vue";
 import { fileURLToPath, URL } from "node:url";
+import { docs } from "./vite-docs";
 
 // Deployment mode is decided at BUILD time so the marketing bundle can be
 // dropped entirely from a self-hosted image (see below). A deployment is
@@ -27,7 +28,7 @@ function isSelfHosted(env: NodeJS.ProcessEnv): boolean {
 export default defineConfig(() => {
   const selfHosted = isSelfHosted(process.env);
   return {
-    plugins: [vue()],
+    plugins: [docs(), vue()],
     // __SELF_HOSTED__ is substituted as a literal, so the router's
     // `if (!__SELF_HOSTED__) { ... }` branch — and every dynamic import inside
     // it — is dead-code-eliminated from a self-hosted build. The landing and
@@ -43,6 +44,8 @@ export default defineConfig(() => {
     },
     server: {
       port: 5173,
+      // The guides are read from docs/ at the root of the repository.
+      fs: { allow: [".", "../../docs"] },
       proxy: {
         // ws:true is required for the SSH console: it upgrades
         // /api/v1/servers/*/ssh/sessions/*/attach to a WebSocket.

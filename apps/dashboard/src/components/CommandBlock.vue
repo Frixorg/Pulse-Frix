@@ -12,6 +12,7 @@ const props = defineProps<{
   /** Lets the lines appear one after another. */
   typed?: boolean;
 }>();
+const emit = defineEmits<{ (e: "copied"): void }>();
 
 type Bit = { t: string; c: string };
 const WORDS =
@@ -40,6 +41,7 @@ async function copy() {
   try {
     await navigator.clipboard.writeText(props.code);
     state.value = "ok";
+    emit("copied");
   } catch {
     state.value = "no";
   }

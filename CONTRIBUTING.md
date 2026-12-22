@@ -21,7 +21,8 @@ explicitly authorized, backed-up, and reversible — or it does not merge. The
 4. Run `make lint && make test` (and `make test-nondestructive` for
    installer/discovery changes).
 5. Update docs (including [THREAT_MODEL.md](./docs/THREAT_MODEL.md) if you change
-   the attack surface).
+   the attack surface). Every file in `docs/` is also a page under `/docs` in the
+   dashboard; its place and short name are in `apps/dashboard/src/lib/docs.ts`.
 6. Open a PR describing *what* changed and *why it is safe*.
 
 ## Commit style

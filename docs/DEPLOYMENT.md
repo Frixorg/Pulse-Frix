@@ -25,7 +25,7 @@ for you automatically).
 ## 1. Smoke test (5 minutes, throwaway box or laptop)
 
 ```bash
-git clone https://github.com/frix-me/pulse.git
+git clone https://github.com/Frixorg/Pulse-Frix.git pulse
 cd pulse
 
 # Optional: spin up a fake "existing" environment to be discovered
@@ -47,7 +47,7 @@ discovers the demo containers, then `docker compose -f examples/test-vps/docker-
 On the VPS that runs your services:
 
 ```bash
-git clone https://github.com/frix-me/pulse.git
+git clone https://github.com/Frixorg/Pulse-Frix.git pulse
 cd pulse
 sudo ./installer/install.sh --mode local            # or add: --domain monitor.example.com
 ```
@@ -100,7 +100,7 @@ Open ports **80** and **443** on that host.
 ### 3b. Configure
 
 ```bash
-git clone https://github.com/frix-me/pulse.git
+git clone https://github.com/Frixorg/Pulse-Frix.git pulse
 cd pulse
 
 cat > .env <<EOF
@@ -134,7 +134,7 @@ Visit `https://pulse.frix.me` and sign in with the bootstrap email/password.
 2. On the VPS you want to monitor:
 
    ```bash
-   git clone https://github.com/frix-me/pulse.git && cd pulse
+   git clone https://github.com/Frixorg/Pulse-Frix.git pulse && cd pulse
    sudo ./installer/install.sh --mode cloud --enrollment-token pst_xxxxx
    ```
 
@@ -156,9 +156,9 @@ After install/enroll, open the dashboard and check:
 From the CLI on the box (or `docker exec` into `pulse-agent`):
 
 ```bash
-pulse doctor      # environment + health checks (read-only)
+docker exec pulse-agent pulse doctor      # environment + health checks (read-only)
 pulse discover    # full inventory snapshot (read-only)
-pulse status      # what Pulse is running
+docker exec pulse-agent pulse status      # what Pulse is running
 ```
 
 ---

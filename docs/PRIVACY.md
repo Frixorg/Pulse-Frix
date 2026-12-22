@@ -73,7 +73,7 @@ SSH page deletes it. See [SSH_CONSOLE.md](./SSH_CONSOLE.md).
 
 ## Data control
 
-- **Self-hosted:** you own all data; retention is configurable; `pulse uninstall`
+- **Self-hosted:** you own all data; retention is configurable; `installer/uninstall.sh`
   removes it.
 - **Cloud:** you can delete a server (and its data) from your dashboard and revoke
   its agent identity.

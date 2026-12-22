@@ -3,9 +3,9 @@
 Start with:
 
 ```bash
-pulse doctor        # environment + health checks
-pulse status        # what Pulse is running
-pulse logs          # recent, redacted Pulse logs
+docker exec pulse-agent pulse doctor     # environment + health checks
+docker exec pulse-agent pulse status     # what Pulse is running
+docker logs --tail 50 pulse-agent        # what the agent is doing
 ```
 
 ## Docker monitoring unavailable
@@ -30,8 +30,8 @@ The installer detects occupied ports and picks a free one. To force a port:
 
 ## Dashboard not reachable
 
-- Check the chosen port: `pulse status` shows the dashboard URL/port.
-- If using a domain, confirm DNS resolves to this VPS: `pulse doctor` reports it.
+- Check the chosen port: `docker port pulse-dashboard` shows it.
+- If using a domain, confirm DNS resolves to this VPS: `dig +short your-domain`.
 - If Nginx fronts the dashboard, confirm the (Pulse-generated, confirmed) server
   block is enabled and `nginx -t` passes.
 
@@ -117,5 +117,5 @@ infrastructure is untouched.
 
 ## Still stuck?
 
-Open an issue with `pulse doctor` output (already redacted). For **security**
+Open an issue with `docker exec pulse-agent pulse doctor` output (already redacted). For **security**
 issues, email security@frix.me instead — see [SECURITY.md](../SECURITY.md).

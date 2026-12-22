@@ -1,6 +1,7 @@
 import { defineStore } from "pinia";
 import { api, ApiError } from "@/api/client";
 import { closePrefs, openPrefs } from "@/lib/prefs";
+import { useServersStore } from "@/stores/servers";
 import { syncTheme } from "@/lib/theme";
 import type { SessionInfo, SetupStatus } from "@/api/types";
 
@@ -84,6 +85,7 @@ export const useAuthStore = defineStore("auth", {
     async logout() {
       await api.logout().catch(() => undefined);
       this.session = null;
+      useServersStore().$reset();
       closePrefs();
     },
   },

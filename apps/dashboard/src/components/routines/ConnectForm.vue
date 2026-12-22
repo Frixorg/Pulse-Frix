@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, reactive, ref } from "vue";
+import { computed, onMounted, reactive, ref } from "vue";
 import { api, ApiError } from "@/api/client";
-import type { Server } from "@/api/types";
+import type { Server, SSHLogin } from "@/api/types";
+import { isFor, localKey, pinnedHostKey, sshProfile } from "@/lib/ssh";
 import { errorText } from "@/lib/runs";
 import PasswordField from "@/components/PasswordField.vue";
 import SegControl from "@/components/SegControl.vue";
@@ -10,15 +11,9 @@ import SegControl from "@/components/SegControl.vue";
 const props = defineProps<{ server: Server }>();
 const emit = defineEmits<{ (e: "connected"): void }>();
 
-// What the SSH page remembered for this server in this browser.
-function stored<T>(key: string): Record<string, T> {
-  try {
-    return JSON.parse(localStorage.getItem(key) ?? "{}") as Record<string, T>;
-  } catch {
-    return {};
-  }
-}
-const profile = stored<{ host: string; port: number; username: string }>("pulse-ssh-profiles")[props.server.id];
+// What the SSH page remembered for this server.
+const profile = sshProfile(props.server.id);
+const login = ref<SSHLogin | null>(null);
 const f = reactive({
   host: profile?.host || props.server.hostname || "",
   port: profile?.port || 22,
@@ -27,9 +22,17 @@ const f = reactive({
   key: "",
   passphrase: "",
 });
-const saved = computed(() => stored<string>("pulse-ssh-keys")[`${f.username}@${f.host}:${f.port}`] ?? "");
+const inAccount = computed(() => isFor(login.value, f.host, f.port, f.username));
+const saved = computed(() => inAccount.value || !!localKey(`${f.username}@${f.host}:${f.port}`));
 type Method = "saved" | "password" | "key";
 const method = ref<Method>(saved.value ? "saved" : "password");
+onMounted(async () => {
+  const got = await api.sshLogin(props.server.id).catch(() => null);
+  if (!got?.login || f.password || f.key) return;
+  login.value = got.login;
+  if (!profile) Object.assign(f, { host: got.login.host, port: got.login.port, username: got.login.username });
+  if (inAccount.value) method.value = "saved";
+});
 const effective = computed<Method>(() => (method.value === "saved" && !saved.value ? "password" : method.value));
 const options = computed(() => [
   ...(saved.value ? [{ value: "saved" as Method, label: "Saved key" }] : []),
@@ -53,18 +56,18 @@ async function connect(trust = false) {
       host: f.host.trim(),
       port: Number(f.port) || 22,
       username: f.username.trim(),
-      auth_method: m === "password" ? "password" : "key",
+      auth_method: m === "password" ? "password" : m === "saved" && inAccount.value ? "account" : "key",
       password: m === "password" ? f.password : undefined,
-      private_key: m === "saved" ? saved.value : m === "key" ? f.key : undefined,
+      private_key: m === "saved" && !inAccount.value ? localKey(`${f.username}@${f.host}:${f.port}`) : m === "key" ? f.key : undefined,
       passphrase: m === "key" ? f.passphrase || undefined : undefined,
-      known_fingerprint: trust ? undefined : stored<string>("pulse-ssh-hostkeys")[`${f.host.trim()}:${f.port}`] || undefined,
+      known_fingerprint: trust ? undefined : pinnedHostKey(`${f.host.trim()}:${f.port}`) || undefined,
     });
     f.password = f.key = f.passphrase = "";
     emit("connected");
   } catch (e) {
     mismatch.value = e instanceof ApiError && e.code === "SSH_HOST_KEY_MISMATCH";
     error.value = mismatch.value
-      ? "This server's identity is not the one this browser saw before. That is expected if you reinstalled it. If you did not, stop here."
+      ? "This server's identity is not the one you trusted before. That is expected if you reinstalled it. If you did not, stop here."
       : errorText(e, "Could not connect.");
   } finally {
     busy.value = false;
@@ -80,7 +83,7 @@ async function connect(trust = false) {
       <label class="user"><span>User</span><input v-model="f.username" class="input" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" /></label>
     </div>
     <SegControl v-model="method" :options="options" label="Sign in with" class="how" />
-    <p v-if="effective === 'saved'" class="hint">Uses the key the SSH page saved in this browser.</p>
+    <p v-if="effective === 'saved'" class="hint">Uses the key the SSH page saved.</p>
     <PasswordField v-else-if="effective === 'password'" v-model="f.password" placeholder="Password" @submit="connect()" />
     <template v-else>
       <textarea v-model="f.key" class="input pem" rows="4" aria-label="Private key" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----" spellcheck="false"></textarea>

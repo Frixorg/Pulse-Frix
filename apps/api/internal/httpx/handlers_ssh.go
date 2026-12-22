@@ -17,7 +17,8 @@ import (
 // The SSH console is the one Pulse feature that can change a server, so every
 // entry point here is explicit about it: it needs the ssh.exec permission, it
 // can do nothing without credentials supplied on the request, and each
-// connection is audited (host, port and username — never the credentials).
+// connection is audited (host, port and username — never the credentials). The
+// one login it can keep is a key the person chose to save, encrypted.
 // A deployment can remove it with PULSE_SSH_CONSOLE=false.
 
 // sshOpenRequest is the body of POST /servers/{id}/ssh/sessions.
@@ -25,7 +26,7 @@ type sshOpenRequest struct {
 	Host       string `json:"host"`
 	Port       int    `json:"port"`
 	Username   string `json:"username"`
-	AuthMethod string `json:"auth_method"` // "password" | "key"
+	AuthMethod string `json:"auth_method"` // "password" | "key" | "account"
 	Password   string `json:"password"`
 	PrivateKey string `json:"private_key"`
 	Passphrase string `json:"passphrase"`
@@ -88,12 +89,13 @@ func (s *Server) handleSSHOpen(w http.ResponseWriter, r *http.Request) {
 		Fail(w, r, http.StatusBadRequest, CodeValidation, "invalid request body")
 		return
 	}
-	creds, verr := credentialsFrom(&req)
+	creds, verr := s.sshCredentials(p, srv.ID, &req)
 	if verr != "" {
 		Fail(w, r, http.StatusBadRequest, CodeValidation, verr)
 		return
 	}
 	host, user, port := creds.Host, creds.User, creds.Port
+	known := creds.KnownFingerprint
 
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
@@ -119,6 +121,9 @@ func (s *Server) handleSSHOpen(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if req.AuthMethod == "account" {
+		s.pinConsoleLogin(p, srv.ID, fingerprint)
+	}
 	s.audit.Record(p.OrgID, p.Email, "ssh.connect", "success", clientIP(r), map[string]any{
 		"server": srv.ID, "host": host, "port": port, "username": user,
 		"session": sess.ID, "fingerprint": fingerprint,
@@ -129,7 +134,7 @@ func (s *Server) handleSSHOpen(w http.ResponseWriter, r *http.Request) {
 		Port:            sess.Port,
 		Username:        sess.User,
 		Fingerprint:     fingerprint,
-		FirstConnection: req.KnownFingerprint == "",
+		FirstConnection: known == "",
 		AttachWithinSec: 60,
 	})
 }
@@ -140,8 +145,8 @@ func (s *Server) handleSSHOpen(w http.ResponseWriter, r *http.Request) {
 //
 // It touches exactly one file — the user's own authorized_keys — and never
 // edits sshd_config: a remote sshd rewrite is how people lock themselves out.
-// The generated private key is returned to the browser once and is not stored
-// by the control plane.
+// The generated private key is returned to the browser once. It is stored only
+// if the browser then saves it to the account (handleConsoleLoginSave).
 func (s *Server) handleSSHSetup(w http.ResponseWriter, r *http.Request) {
 	p := s.principal(r)
 	if err := s.ssh.Unavailable(); err != nil {
@@ -159,7 +164,7 @@ func (s *Server) handleSSHSetup(w http.ResponseWriter, r *http.Request) {
 		Fail(w, r, http.StatusBadRequest, CodeValidation, "invalid request body")
 		return
 	}
-	creds, verr := credentialsFrom(&req)
+	creds, verr := s.sshCredentials(p, srv.ID, &req)
 	if verr != "" {
 		Fail(w, r, http.StatusBadRequest, CodeValidation, verr)
 		return

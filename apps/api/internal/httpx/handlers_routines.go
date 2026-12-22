@@ -294,7 +294,7 @@ func (s *Server) handleRoutineConnect(w http.ResponseWriter, r *http.Request) {
 		Fail(w, r, http.StatusBadRequest, CodeValidation, "invalid request body")
 		return
 	}
-	creds, problem := credentialsFrom(&req)
+	creds, problem := s.sshCredentials(p, srv.ID, &req)
 	if problem != "" {
 		Fail(w, r, http.StatusBadRequest, CodeValidation, problem)
 		return

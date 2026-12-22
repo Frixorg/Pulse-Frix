@@ -476,7 +476,17 @@ export interface SSHCapabilities {
   can_use: boolean;
 }
 
-export type SSHAuthMethod = "password" | "key";
+/** "account" uses the key saved with the account; the API never returns it. */
+export type SSHAuthMethod = "password" | "key" | "account";
+
+/** The console login saved for a server, without its key. */
+export interface SSHLogin {
+  host: string;
+  port: number;
+  username: string;
+  fingerprint: string;
+  created_at: string;
+}
 
 export interface SSHOpenRequest {
   host: string;

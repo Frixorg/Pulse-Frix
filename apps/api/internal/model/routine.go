@@ -85,6 +85,7 @@ type RunStep struct {
 type ServerAccess struct {
 	OrgID       string    `json:"org_id"`
 	ServerID    string    `json:"server_id"`
+	UserID      string    `json:"user_id,omitempty"` // console logins belong to one person
 	Host        string    `json:"host"`
 	Port        int       `json:"port"`
 	User        string    `json:"user"`

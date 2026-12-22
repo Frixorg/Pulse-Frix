@@ -127,6 +127,21 @@ func (p *Postgres) DeleteServerAccess(orgID, serverID string) error {
 	return p.execOne(`DELETE FROM server_access WHERE org_id=$1 AND server_id=$2`, orgID, serverID)
 }
 
+func (p *Postgres) GetConsoleLogin(orgID, serverID, userID string) (*model.ServerAccess, error) {
+	return queryDoc[model.ServerAccess](p, `SELECT doc FROM console_logins WHERE org_id=$1 AND server_id=$2 AND user_id=$3`, orgID, serverID, userID)
+}
+
+func (p *Postgres) SaveConsoleLogin(a *model.ServerAccess) error {
+	return p.execDoc(`
+		INSERT INTO console_logins(server_id,user_id,org_id,doc) VALUES($1,$2,$3,$4)
+		ON CONFLICT (server_id,user_id) DO UPDATE SET doc=EXCLUDED.doc WHERE console_logins.org_id=EXCLUDED.org_id`,
+		a, a.ServerID, a.UserID, a.OrgID)
+}
+
+func (p *Postgres) DeleteConsoleLogin(orgID, serverID, userID string) error {
+	return p.execOne(`DELETE FROM console_logins WHERE org_id=$1 AND server_id=$2 AND user_id=$3`, orgID, serverID, userID)
+}
+
 func (p *Postgres) GetTelegramOperator(orgID, userID string) (*model.TelegramOperator, error) {
 	return queryDoc[model.TelegramOperator](p, `SELECT doc FROM telegram_operators WHERE org_id=$1 AND user_id=$2`, orgID, userID)
 }

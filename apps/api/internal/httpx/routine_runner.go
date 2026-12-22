@@ -69,6 +69,30 @@ func (r *routineRunner) unavailable() error {
 
 func accessOwner(orgID, serverID string) string { return orgID + "/" + serverID }
 
+// ownerOf binds a stored key to the row it belongs to.
+func ownerOf(a *model.ServerAccess) string {
+	owner := accessOwner(a.OrgID, a.ServerID)
+	if a.UserID != "" {
+		owner += "/" + a.UserID
+	}
+	return owner
+}
+
+// reseal re-encrypts a stored key when its server moves to another account. A
+// key that cannot be opened was already useless and stays as it is.
+func (r *routineRunner) reseal(old, now *model.ServerAccess) {
+	if r.boxErr != nil {
+		return
+	}
+	plain, err := r.box.Open(old.Key, ownerOf(old))
+	if err != nil {
+		return
+	}
+	if key, err := r.box.Seal(plain, ownerOf(now)); err == nil {
+		now.Key = key
+	}
+}
+
 func (r *routineRunner) credentials(orgID, serverID string) (sshx.Credentials, error) {
 	a, err := r.s.store.GetServerAccess(orgID, serverID)
 	if errors.Is(err, store.ErrNotFound) {

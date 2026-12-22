@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref, watch } from "vue";
+import { onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { RouterView, useRoute } from "vue-router";
 import AppSidebar from "@/components/navigation/AppSidebar.vue";
 import AppTopbar from "@/components/navigation/AppTopbar.vue";
@@ -13,7 +13,18 @@ const sidebarOpen = ref(false);
 // Component names, not route names.
 const KEEP_ALIVE = ["SshView"];
 
-onMounted(() => servers.load());
+// A device on a poor connection keeps trying until it has the list once.
+let retry: number | undefined;
+let gone = false;
+async function firstLoad() {
+  await servers.load();
+  if (!servers.loaded && !gone) retry = window.setTimeout(firstLoad, 5000);
+}
+onMounted(firstLoad);
+onBeforeUnmount(() => {
+  gone = true;
+  clearTimeout(retry);
+});
 watch(() => route.fullPath, () => (sidebarOpen.value = false));
 </script>
 

@@ -40,6 +40,7 @@ type Memory struct {
 	routines    map[string]json.RawMessage // see memory_routines.go
 	runs        map[string]json.RawMessage
 	access      map[string]json.RawMessage
+	consoles    map[string]json.RawMessage
 	operators   map[string]json.RawMessage
 	events      []*model.Event
 	audit       []*model.AuditEntry
@@ -72,6 +73,7 @@ func NewMemory() *Memory {
 		routines:    map[string]json.RawMessage{},
 		runs:        map[string]json.RawMessage{},
 		access:      map[string]json.RawMessage{},
+		consoles:    map[string]json.RawMessage{},
 		operators:   map[string]json.RawMessage{},
 	}
 }

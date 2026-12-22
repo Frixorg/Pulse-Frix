@@ -4,6 +4,7 @@ import { api } from "@/api/client";
 import { useServersStore } from "@/stores/servers";
 import PageHeader from "@/components/PageHeader.vue";
 import CommandBlock from "@/components/CommandBlock.vue";
+import LinkSignIn from "@/components/LinkSignIn.vue";
 import BrandMark from "@/components/BrandMark.vue";
 
 const servers = useServersStore();
@@ -13,6 +14,7 @@ const expiresAt = ref("");
 const generating = ref(false);
 const genError = ref("");
 const copiedId = ref("");
+const otherSignIn = ref(false);
 let poll: number | undefined;
 
 // The cloud API is wherever this dashboard is served from.
@@ -63,6 +65,15 @@ onBeforeUnmount(() => {
     />
 
     <div class="space-y-3 max-w-3xl">
+      <!-- Signing in another way than last time opens another account. -->
+      <div v-if="!servers.list.length" v-show="otherSignIn" class="card">
+        <div class="font-medium">Already added a server on another device?</div>
+        <p class="text-sm text-muted mt-0.5 mb-3">
+          You probably signed in another way there. Add that sign-in to this account and your servers appear here. Nothing has to run on them again.
+        </p>
+        <LinkSignIn @available="otherSignIn = $event" />
+      </div>
+
       <!-- Step 1 -->
       <div class="card">
         <div class="flex items-start gap-3">

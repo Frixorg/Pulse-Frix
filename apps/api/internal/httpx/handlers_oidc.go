@@ -3,6 +3,8 @@ package httpx
 import (
 	"net/http"
 	"net/url"
+
+	"github.com/frix-me/pulse/api/internal/auth"
 )
 
 // handleAuthProviders lists the configured OIDC providers so the frontend can
@@ -29,7 +31,7 @@ func (s *Server) handleOIDCStart(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/login?error=provider_not_configured", http.StatusFound)
 		return
 	}
-	authURL, err := s.oidc.Start(r.Context(), name)
+	authURL, err := s.oidc.Start(r.Context(), name, "")
 	if err != nil {
 		s.logger.Warn("oidc start failed", "provider", name, "error", err)
 		http.Redirect(w, r, "/login?error=oidc_unavailable", http.StatusFound)
@@ -48,6 +50,11 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 	}
 	q := r.URL.Query()
 	if e := q.Get("error"); e != "" {
+		// Someone already signed in was adding this provider and backed out.
+		if _, ok := auth.FromContext(r.Context()); ok {
+			linkResult(w, r, "link_error", "cancelled", name)
+			return
+		}
 		http.Redirect(w, r, "/login?error="+url.QueryEscape(e), http.StatusFound)
 		return
 	}
@@ -61,6 +68,11 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		s.logger.Warn("oidc callback failed", "provider", name, "error", err)
 		http.Redirect(w, r, "/login?error=oidc_failed", http.StatusFound)
+		return
+	}
+
+	if claims.LinkUser != "" {
+		s.finishLink(w, r, claims)
 		return
 	}
 

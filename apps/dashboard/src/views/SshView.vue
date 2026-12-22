@@ -7,7 +7,10 @@ import { WebLinksAddon } from "@xterm/addon-web-links";
 import "@xterm/xterm/css/xterm.css";
 import { useServersStore } from "@/stores/servers";
 import { api, sshSocketURL, sshStreamURL, sshInputURL, ApiError } from "@/api/client";
-import type { SSHCapabilities, SSHAuthMethod, SSHSetupResult, SSHSetupStep, Resource } from "@/api/types";
+import type { SSHCapabilities, SSHAuthMethod, SSHLogin, SSHSetupResult, SSHSetupStep, Resource } from "@/api/types";
+import {
+  dropLocalKey, isFor, localKey, pinHostKey, pinnedHostKey, saveLocalKey, saveSshProfile, sshProfile, type AuthMode,
+} from "@/lib/ssh";
 import PageHeader from "@/components/PageHeader.vue";
 import EmptyState from "@/components/EmptyState.vue";
 import CheckBox from "@/components/CheckBox.vue";
@@ -41,9 +44,8 @@ async function loadCaps() {
 
 type Phase = "idle" | "connecting" | "connected" | "reconnecting" | "ended";
 
-// "pulse" means: use the key Pulse installed on this host during setup, so the
-// operator types nothing at all.
-type AuthMode = "pulse" | "password" | "key";
+// The mode "pulse" means: use the key Pulse installed on this host during setup,
+// so the operator types nothing at all.
 
 const phase = ref<Phase>("idle");
 const host = ref("");
@@ -64,18 +66,6 @@ const seenFingerprint = ref(""); // what the API reported on a mismatch
 const fingerprint = ref(""); // the live session's host key
 const firstConnection = ref(false);
 
-const PROFILE_KEY = "pulse-ssh-profiles";
-const PIN_KEY = "pulse-ssh-hostkeys";
-
-interface Profile {
-  host: string;
-  port: number;
-  username: string;
-  authMethod: AuthMode;
-}
-
-// Connection details (never secrets) are remembered per server so the second
-// visit is one click. Passwords and keys are typed each time, by design.
 function readJSON<T>(key: string, fallback: T): T {
   try {
     const raw = localStorage.getItem(key);
@@ -92,9 +82,8 @@ function writeJSON(key: string, value: unknown) {
   }
 }
 
-function profileKeyFor(serverId: string) {
-  return serverId || "default";
-}
+// Connection details (never secrets) are remembered per server with the account,
+// so the second visit is one click on any device.
 function loadProfile() {
   restoring = true;
   try {
@@ -108,14 +97,13 @@ function loadProfile() {
 }
 
 function applyProfile() {
-  const all = readJSON<Record<string, Profile>>(PROFILE_KEY, {});
-  const p = selected.value ? all[profileKeyFor(selected.value.id)] : undefined;
+  const p = selected.value ? sshProfile(selected.value.id) : undefined;
   if (p) {
     host.value = p.host;
     port.value = p.port || 22;
     username.value = p.username || "root";
     authMode.value = p.authMethod === "key" || p.authMethod === "pulse" ? p.authMethod : "password";
-    if (authMode.value === "pulse" && !storedKey.value) authMode.value = "password";
+    if (authMode.value === "pulse" && !hasKey.value) authMode.value = "password";
     return;
   }
   // Sensible default: the hostname the agent reported for this server.
@@ -126,20 +114,11 @@ function applyProfile() {
 }
 function saveProfile() {
   if (!selected.value) return;
-  const all = readJSON<Record<string, Profile>>(PROFILE_KEY, {});
-  const key = profileKeyFor(selected.value.id);
   // Unticking the box is an instruction to forget, not just to stop saving.
-  if (!remember.value) {
-    delete all[key];
-  } else {
-    all[key] = {
-      host: host.value,
-      port: port.value,
-      username: username.value,
-      authMethod: authMode.value,
-    };
-  }
-  writeJSON(PROFILE_KEY, all);
+  saveSshProfile(
+    selected.value.id,
+    remember.value ? { host: host.value, port: port.value, username: username.value, authMethod: authMode.value } : undefined,
+  );
 }
 
 // Persist as the operator types, not only after a successful connect: a first
@@ -156,48 +135,94 @@ watch([host, port, username, authMode, remember], () => {
 function pinName() {
   return `${host.value}:${port.value}`;
 }
-function pinnedKey(): string {
-  return readJSON<Record<string, string>>(PIN_KEY, {})[pinName()] ?? "";
-}
-function pinKey(fp: string) {
-  const all = readJSON<Record<string, string>>(PIN_KEY, {});
-  all[pinName()] = fp;
-  writeJSON(PIN_KEY, all);
-}
+const pinnedKey = () => pinnedHostKey(pinName());
+const pinKey = (fp: string) => pinHostKey(pinName(), fp);
+// Accepts exactly the key that was shown, nothing else the host may offer next.
 function forgetKey() {
-  const all = readJSON<Record<string, string>>(PIN_KEY, {});
-  delete all[pinName()];
-  writeJSON(PIN_KEY, all);
+  pinKey(seenFingerprint.value);
   errorCode.value = "";
   error.value = "";
 }
 
 // --- keys Pulse installed on the host -----------------------------------------
 
-const KEYS_KEY = "pulse-ssh-keys";
-
-// The private key Pulse generated during setup lives in this browser only. It
-// is what makes later logins one click; a different browser sets up again.
+// The private key Pulse generated during setup is kept encrypted with the
+// account, so it signs in from every device and never comes back to a browser.
+// Without a secret on the API to encrypt it, it stays in this browser.
+const accountLogin = ref<SSHLogin | null>(null);
+const accountAvailable = ref(false);
 const keyStoreVersion = ref(0); // bumped to re-read localStorage reactively
 
 function keyName() {
   return `${username.value}@${host.value}:${port.value}`;
 }
+const inAccount = computed(() => isFor(accountLogin.value, host.value, port.value, username.value));
 const storedKey = computed(() => {
   keyStoreVersion.value; // dependency
-  if (!host.value || !username.value) return "";
-  return readJSON<Record<string, string>>(KEYS_KEY, {})[keyName()] ?? "";
+  return host.value && username.value ? localKey(keyName()) : "";
 });
-function saveKey(pem: string) {
-  const all = readJSON<Record<string, string>>(KEYS_KEY, {});
-  all[keyName()] = pem;
-  writeJSON(KEYS_KEY, all);
-  keyStoreVersion.value++;
+const hasKey = computed(() => inAccount.value || !!storedKey.value);
+
+async function loadAccountLogin() {
+  const id = selected.value?.id;
+  accountLogin.value = null;
+  if (!id) return;
+  try {
+    const got = await api.sshLogin(id);
+    if (id !== selected.value?.id) return;
+    accountAvailable.value = got.available;
+    accountLogin.value = got.login;
+  } catch {
+    return; // no permission or no connection: the form still works
+  }
+  // Nothing typed or remembered for this server yet: use what is saved.
+  const l = accountLogin.value;
+  if (!l || sshProfile(id) || phase.value !== "idle") return;
+  restoring = true;
+  [host.value, port.value, username.value, authMode.value] = [l.host, l.port, l.username, "pulse"];
+  nextTick(() => (restoring = false));
 }
-function forgetStoredKey() {
-  const all = readJSON<Record<string, string>>(KEYS_KEY, {});
-  delete all[keyName()];
-  writeJSON(KEYS_KEY, all);
+
+const keyBusy = ref(false);
+const keyError = ref("");
+async function saveKey(pem: string) {
+  const id = selected.value?.id;
+  if (!id) return;
+  const name = keyName();
+  keyBusy.value = true;
+  keyError.value = "";
+  try {
+    const login = await api.saveSSHLogin(id, {
+      host: host.value.trim(),
+      port: Number(port.value) || 22,
+      username: username.value.trim(),
+      private_key: pem,
+      known_fingerprint: pinnedKey() || undefined,
+    });
+    if (id === selected.value?.id) accountLogin.value = login;
+    dropLocalKey(name);
+  } catch (e) {
+    saveLocalKey(name, pem);
+    keyError.value = `The key is saved in this browser only. ${e instanceof ApiError ? e.message : "Pulse could not be reached."}`;
+  } finally {
+    keyStoreVersion.value++;
+    keyBusy.value = false;
+  }
+}
+async function forgetStoredKey() {
+  const id = selected.value?.id;
+  if (!id) return;
+  keyError.value = "";
+  if (inAccount.value) {
+    try {
+      await api.forgetSSHLogin(id);
+    } catch (e) {
+      keyError.value = e instanceof ApiError ? e.message : "Pulse could not be reached, so the key is still saved.";
+      return;
+    }
+    if (id === selected.value?.id) accountLogin.value = null;
+  }
+  dropLocalKey(keyName());
   keyStoreVersion.value++;
   if (authMode.value === "pulse") authMode.value = "password";
 }
@@ -212,7 +237,7 @@ function downloadKey() {
 }
 
 // Prefer the installed key whenever one exists for these exact details.
-watch(storedKey, (key) => {
+watch(hasKey, (key) => {
   if (key && authMode.value === "password" && !password.value) authMode.value = "pulse";
   if (!key && authMode.value === "pulse") authMode.value = "password";
 });
@@ -246,7 +271,7 @@ const canSubmit = computed(() => {
   if (!host.value.trim() || !username.value.trim()) return false;
   switch (authMode.value) {
     case "pulse":
-      return storedKey.value.length > 0;
+      return hasKey.value;
     case "password":
       return password.value.length > 0;
     default:
@@ -322,7 +347,7 @@ async function runSetup() {
     setupSteps.value = result.steps ?? [];
     if (result.fingerprint) pinKey(result.fingerprint);
     if (saveKeyHere.value && result.private_key) {
-      saveKey(result.private_key);
+      await saveKey(result.private_key);
       authMode.value = "pulse";
       password.value = "";
     }
@@ -580,6 +605,10 @@ async function connect() {
   if (!selected.value) return;
   normaliseTarget();
   if (!canSubmit.value) return;
+  if (authMode.value === "pulse" && inAccount.value) {
+    await dial({ auth_method: "account" });
+    return;
+  }
   await dial({
     auth_method: authMethod.value,
     password: authMode.value === "password" ? password.value : undefined,
@@ -1076,6 +1105,7 @@ let capsReady: Promise<void> = Promise.resolve();
 onMounted(() => {
   capsReady = loadCaps();
   loadProfile();
+  loadAccountLogin();
   loadPrecheck();
   restoreLive();
   window.addEventListener("keydown", onKeydown);
@@ -1116,7 +1146,9 @@ watch(selected, (next, prev) => {
   if (next?.id === prev?.id) return;
   if (phase.value === "connected" || phase.value === "reconnecting") disconnect();
   secrets = null;
+  keyError.value = "";
   loadProfile();
+  loadAccountLogin();
   loadPrecheck();
   setupResult.value = null;
   setupSteps.value = [];
@@ -1226,7 +1258,7 @@ const isViewer = computed(() => caps.value?.enabled === true && caps.value?.can_
         </div>
 
         <!-- Once setup has run, this host needs no credentials at all. -->
-        <div v-if="storedKey" class="key-strip">
+        <div v-if="hasKey" class="key-strip">
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
             <path d="M20 6L9 17l-5-5" />
           </svg>
@@ -1234,14 +1266,18 @@ const isViewer = computed(() => caps.value?.enabled === true && caps.value?.can_
             Pulse set this host up — <strong>{{ keyName() }}</strong> signs in with a key, no password.
           </span>
           <div class="key-strip-actions">
-            <button class="link-btn" @click="downloadKey">Download key</button>
+            <button v-if="storedKey && !inAccount && accountAvailable" class="link-btn" :disabled="keyBusy" @click="saveKey(storedKey)">
+              {{ keyBusy ? "Saving…" : "Use on all my devices" }}
+            </button>
+            <button v-if="storedKey" class="link-btn" @click="downloadKey">Download key</button>
             <button class="link-btn danger" @click="forgetStoredKey">Forget</button>
           </div>
         </div>
+        <div v-if="keyError" class="alert" role="alert">{{ keyError }}</div>
 
         <div class="auth-row">
           <div class="seg" role="group" aria-label="Authentication method">
-            <button v-if="storedKey" class="seg-b" :class="{ on: authMode === 'pulse' }" @click="authMode = 'pulse'">
+            <button v-if="hasKey" class="seg-b" :class="{ on: authMode === 'pulse' }" @click="authMode = 'pulse'">
               Pulse key
             </button>
             <button class="seg-b" :class="{ on: authMode === 'password' }" @click="authMode = 'password'">
@@ -1251,11 +1287,12 @@ const isViewer = computed(() => caps.value?.enabled === true && caps.value?.can_
               Private key
             </button>
           </div>
-          <CheckBox v-model="remember">Remember host &amp; username on this device</CheckBox>
+          <CheckBox v-model="remember">Remember host &amp; username</CheckBox>
         </div>
 
         <p v-if="authMode === 'pulse'" class="pulse-auth">
-          Using the key Pulse installed on this host. It is stored in this browser only — nothing to type.
+          Using the key Pulse installed on this host, so there is nothing to type.
+          {{ inAccount ? "It is saved encrypted with your account and works on every device you sign in on." : "It is stored in this browser only." }}
         </p>
 
         <label v-if="authMode === 'password'" class="field">
@@ -1285,24 +1322,24 @@ const isViewer = computed(() => caps.value?.enabled === true && caps.value?.can_
         </template>
 
         <p class="privacy">
-          Credentials are used to open this one connection and are never written to the database, the
-          logs or an audit record. The audit trail records who connected, to which host, and when.
+          A password or key you type here is used to open this one connection and is never written to the
+          database, the logs or an audit record. The audit trail records who connected, to which host, and when.
         </p>
 
         <!-- Host key changed: this is the one error worth stopping on. -->
         <div v-if="errorCode === 'SSH_HOST_KEY_MISMATCH'" class="alert danger">
           <div class="alert-t">The host key for {{ host }}:{{ port }} has changed</div>
           <p class="alert-d">
-            This browser trusted a different key for this host. That happens after a legitimate
+            You trusted a different key for this host before. That happens after a legitimate
             rebuild or reinstall — and it is also what a machine-in-the-middle looks like. Verify the
             new fingerprint on the server itself
             (<code>ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub</code>) before continuing.
           </p>
           <dl class="fp-pair">
-            <div><dt>Trusted</dt><dd>{{ pinnedKey() || "—" }}</dd></div>
+            <div><dt>Trusted</dt><dd>{{ pinnedKey() || accountLogin?.fingerprint || "—" }}</dd></div>
             <div><dt>Offered now</dt><dd>{{ seenFingerprint || "—" }}</dd></div>
           </dl>
-          <button class="btn-line danger" @click="forgetKey">Forget the old key and try again</button>
+          <button class="btn-line danger" @click="forgetKey">Trust the new key</button>
         </div>
         <div v-else-if="error" class="alert">{{ error }}</div>
 
@@ -1360,7 +1397,7 @@ const isViewer = computed(() => caps.value?.enabled === true && caps.value?.can_
             </div>
 
             <CheckBox v-model="saveKeyHere">
-              Save the key in this browser so future sessions need no password
+              {{ accountAvailable ? "Save the key, encrypted, with my account so every device can connect without a password" : "Save the key in this browser so future sessions need no password" }}
             </CheckBox>
 
             <p class="setup-note">

@@ -88,6 +88,15 @@ Connect with a private key, or as a non-root user the host still allows a
 password. Pulse's inventory reports the resolved values along with the file each
 one came from, so you know which file to edit.
 
+## My servers are missing on another device
+
+Servers belong to the account, not to the device. Telegram shares no email
+address, so signing in with Google on one device and Telegram on the other opens
+two separate accounts. On the empty one, press **Add Google** (or **Add
+Telegram**) on the start page or under Settings → Profile and sign in the way you
+did before. The servers move over and both ways open the same account. Do not run
+the installer again: the agent keeps its identity and just carries on.
+
 ## Disk pressure
 
 Pulse caps its own metric storage (`METRICS_RETENTION`, `METRICS_MAX_DISK`) and

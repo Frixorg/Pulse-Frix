@@ -36,6 +36,7 @@ type Server struct {
 	ingestLimiter *Limiter
 	sshLimiter    *Limiter
 	setupLimiter  *Limiter
+	linkLimiter   *Limiter
 
 	// setupMu serialises first-boot provisioning so two concurrent wizards
 	// cannot both observe an empty user table.
@@ -86,6 +87,7 @@ func New(cfg *config.Config, st store.Store, logger *slog.Logger) *Server {
 		ingestLimiter: NewLimiter(50, 100), // agent ingestion (per IP)
 		sshLimiter:    NewLimiter(0.2, 5),  // console dials: ~5 then 1 / 5s
 		setupLimiter:  NewLimiter(0.1, 5),  // first-boot provisioning attempts
+		linkLimiter:   NewLimiter(0.2, 5),  // adding a sign-in method
 		alerts:        newAlertEngine(),
 		fetchAvatar:   fetchAvatar,
 		sites:         newSiteChecker(cfg.PublicURL),
@@ -126,6 +128,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PATCH /api/v1/account/profile", s.requireAuth(s.handleUpdateProfile))
 	mux.HandleFunc("GET /api/v1/account/preferences", s.requireAuth(s.handlePreferences))
 	mux.HandleFunc("PATCH /api/v1/account/preferences", s.requireAuth(s.handleUpdatePreferences))
+	mux.Handle("POST /api/v1/account/identities/{provider}",
+		s.linkLimiter.Middleware()(s.requireAuth(s.handleLinkIdentity)))
 	mux.HandleFunc("GET /api/v1/account/sessions", s.requireAuth(s.handleListSessions))
 	mux.HandleFunc("DELETE /api/v1/account/sessions/{id}", s.requireAuth(s.handleRevokeSessions))
 
@@ -170,6 +174,9 @@ func (s *Server) Handler() http.Handler {
 		s.sshLimiter.Middleware()(s.requirePerm(rbac.SSHExec, s.handleSSHOpen)))
 	mux.Handle("POST /api/v1/servers/{id}/ssh/setup",
 		s.sshLimiter.Middleware()(s.requirePerm(rbac.SSHExec, s.handleSSHSetup)))
+	mux.HandleFunc("GET /api/v1/servers/{id}/ssh/login", s.requirePerm(rbac.SSHExec, s.handleConsoleLoginGet))
+	mux.HandleFunc("PUT /api/v1/servers/{id}/ssh/login", s.requirePerm(rbac.SSHExec, s.handleConsoleLoginSave))
+	mux.HandleFunc("DELETE /api/v1/servers/{id}/ssh/login", s.requirePerm(rbac.SSHExec, s.handleConsoleLoginDelete))
 	mux.HandleFunc("GET /api/v1/servers/{id}/ssh/sessions/{sid}/attach", s.requirePerm(rbac.SSHExec, s.handleSSHAttach))
 	// WebSocket-free transport, for deployments behind a proxy whose CSP has no
 	// connect-src and therefore blocks wss:// (see handlers_ssh_stream.go).

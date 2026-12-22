@@ -5,6 +5,7 @@ import { useAuthStore } from "@/stores/auth";
 import { useServersStore } from "@/stores/servers";
 import { api, ApiError } from "@/api/client";
 import type { AccountSession, AuditEntry, Profile, TelegramState } from "@/api/types";
+import LinkSignIn from "@/components/LinkSignIn.vue";
 import PageHeader from "@/components/PageHeader.vue";
 import PasswordField from "@/components/PasswordField.vue";
 import ServerName from "@/components/ServerName.vue";
@@ -68,6 +69,29 @@ async function saveName() {
     nameBusy.value = false;
   }
 }
+
+// Back from adding a sign-in method: say how it went, then clean the address.
+const canLink = ref(false);
+const linkNote = ref("");
+const linkError = ref("");
+const LINK_ERRORS: Record<string, string> = {
+  cancelled: "Nothing was added.",
+  shared: "That sign-in belongs to an account other people use too, so the two cannot be combined.",
+  password: "That sign-in belongs to an account with its own email and password. Sign in to that account and add this one from there.",
+  busy: "A routine is running on one of that account's servers. Try again when it has finished.",
+};
+function readLinkResult() {
+  const { linked, link_error: failed, provider: by } = route.query;
+  if (linked === undefined && failed === undefined) return;
+  const who = provider(String(by ?? ""));
+  if (failed !== undefined) linkError.value = LINK_ERRORS[String(failed)] ?? `${who} could not be added. Try again.`;
+  else {
+    const n = Number(linked) || 0;
+    linkNote.value = `${who} now opens this account.` + (n ? ` ${n} ${n === 1 ? "server" : "servers"} moved here with it.` : "");
+  }
+  router.replace({ query: { tab: "profile" } });
+}
+onMounted(readLinkResult);
 
 // --- sessions ---
 
@@ -153,6 +177,9 @@ const ACTIONS: Record<string, string> = {
   "account.email_change": "Changed the email address",
   "account.password_change": "Changed the password",
   "account.sessions_revoke": "Signed out other sessions",
+  "account.identity_link": "Added a sign-in method",
+  "ssh.login_save": "Saved an SSH key to the account",
+  "ssh.login_forget": "Forgot a saved SSH key",
   "agent.enroll": "Server connected",
   "agent.reenroll": "Server reconnected",
   "agent.revoke": "Server access revoked",
@@ -322,6 +349,10 @@ async function changePassword() {
           <li v-if="hasPassword"><div><b>Email and password</b><span>{{ auth.session?.email }}</span></div></li>
           <li v-for="i in profile?.identities ?? []" :key="i.provider"><div><b>{{ provider(i.provider) }}</b><span>Linked {{ date(i.created_at) }}</span></div></li>
         </ul>
+        <p v-if="linkNote" class="ok" role="status">{{ linkNote }}</p>
+        <p v-if="linkError" class="err" role="alert">{{ linkError }}</p>
+        <LinkSignIn class="add-way" @available="canLink = $event" />
+        <p v-if="canLink" class="hint">Every method listed here opens this same account, on any device. If the one you add already has an account of its own, that account's servers, history and settings move here and it is closed.</p>
         <p class="hint">Your photo comes from Google or Telegram and refreshes each time you sign in with them.</p>
       </section>
     </template>
@@ -458,6 +489,9 @@ async function changePassword() {
 </template>
 
 <style scoped>
+.add-way {
+  margin-top: 14px;
+}
 .settings {
   max-width: 860px;
 }

@@ -3,6 +3,9 @@ package httpx
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/frix-me/pulse/api/internal/model"
 )
@@ -30,15 +33,51 @@ func (s *Server) handleGetServer(w http.ResponseWriter, r *http.Request) {
 	JSON(w, http.StatusOK, srv)
 }
 
+// handleRenameServer sets the name people use for a server, everywhere it is
+// shown and in every notification. An empty name goes back to the hostname.
+func (s *Server) handleRenameServer(w http.ResponseWriter, r *http.Request) {
+	p := s.principal(r)
+	var req struct {
+		Name *string `json:"name"`
+	}
+	if err := decodeJSON(r, &req, 2048); err != nil || req.Name == nil {
+		Fail(w, r, http.StatusBadRequest, CodeValidation, "invalid request body")
+		return
+	}
+	name := strings.Join(strings.Fields(strings.Map(func(c rune) rune {
+		if unicode.IsControl(c) {
+			return ' '
+		}
+		return c
+	}, *req.Name)), " ")
+	if utf8.RuneCountInString(name) > 60 {
+		Fail(w, r, http.StatusBadRequest, CodeValidation, "the name must be at most 60 characters")
+		return
+	}
+	id := r.PathValue("id")
+	if err := s.store.RenameServer(p.OrgID, id, name); err != nil {
+		Fail(w, r, http.StatusNotFound, CodeNotFound, "server not found")
+		return
+	}
+	s.audit.Record(p.OrgID, p.Email, "server.rename", "success", clientIP(r),
+		map[string]any{"server": id, "name": name})
+	s.handleGetServer(w, r)
+}
+
 func (s *Server) handleDeleteServer(w http.ResponseWriter, r *http.Request) {
 	p := s.principal(r)
+	creds, credErr := s.routines.credentials(p.OrgID, r.PathValue("id"))
 	if err := s.store.DeleteServer(p.OrgID, r.PathValue("id")); err != nil {
 		Fail(w, r, http.StatusNotFound, CodeNotFound, "server not found")
 		return
 	}
 	s.audit.Record(p.OrgID, p.Email, "server.delete", "success", clientIP(r),
 		map[string]any{"server": r.PathValue("id")})
-	// Deleting a server removes it from Pulse only; the VPS is untouched.
+	// Deleting a server removes it from Pulse only; the VPS is untouched, except
+	// that a key Pulse installed for routines does not stay behind.
+	if credErr == nil {
+		go func() { _ = s.routines.removeKey(creds) }()
+	}
 	JSON(w, http.StatusOK, map[string]string{"status": "removed_from_pulse"})
 }
 
@@ -51,6 +90,9 @@ type serverSummary struct {
 	NetRxBytes uint64       `json:"net_rx_bytes"`
 	NetTxBytes uint64       `json:"net_tx_bytes"`
 	UptimeSec  int64        `json:"uptime_sec"`
+	CPUCores   int          `json:"cpu_cores,omitempty"`
+	MemTotal   uint64       `json:"mem_total_bytes,omitempty"`
+	DiskTotal  uint64       `json:"disk_total_bytes,omitempty"`
 	Health     string       `json:"health"`
 	Counts     summaryCount `json:"counts"`
 }
@@ -82,11 +124,13 @@ func (s *Server) handleServerSummary(w http.ResponseWriter, r *http.Request) {
 			CPUPercent    float64 `json:"cpu_percent"`
 			MemUsedBytes  uint64  `json:"mem_used_bytes"`
 			MemTotalBytes uint64  `json:"mem_total_bytes"`
+			DiskTotal     uint64  `json:"disk_total_bytes"`
 			NetRxBytes    uint64  `json:"net_rx_bytes"`
 			NetTxBytes    uint64  `json:"net_tx_bytes"`
 		}
 		if json.Unmarshal(raw, &sample) == nil {
 			sum.CPUPercent = sample.CPUPercent
+			sum.MemTotal, sum.DiskTotal = sample.MemTotalBytes, sample.DiskTotal
 			if sample.MemTotalBytes > 0 {
 				sum.MemUsedPct = int(sample.MemUsedBytes * 100 / sample.MemTotalBytes)
 			}
@@ -134,6 +178,7 @@ func (s *Server) handleServerSummary(w http.ResponseWriter, r *http.Request) {
 				if v, ok := res.Attributes["uptime_sec"].(float64); ok {
 					sum.UptimeSec = int64(v)
 				}
+				sum.CPUCores = intAttr(res.Attributes, "cpu_cores")
 			case "tls_certificate":
 				if v, ok := res.Attributes["days_left"].(float64); ok && v < 30 {
 					sum.Counts.DomainsSSLExpiring++

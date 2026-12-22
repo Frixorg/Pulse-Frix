@@ -92,6 +92,8 @@ type Store interface {
 	ListServers(orgID string) ([]model.Server, error)
 	GetServer(orgID, id string) (*model.Server, error)
 	UpsertServer(orgID string, s *model.Server) error
+	// RenameServer sets the operator's own name for a server; "" clears it.
+	RenameServer(orgID, id, name string) error
 	DeleteServer(orgID, id string) error
 	TouchServerSeen(orgID, serverID string, now time.Time, status model.Health) error
 	// EnsureServer creates the server row if it's missing, otherwise refreshes
@@ -148,9 +150,42 @@ type Store interface {
 	// background notifier and must never back a request handler.
 	ListTelegramLinks() ([]model.TelegramLink, error)
 
+	// --- routines ---
+	// serverID is Server.ID throughout.
+	ListRoutines(orgID, serverID string) ([]model.Routine, error)
+	GetRoutine(orgID, id string) (*model.Routine, error)
+	SaveRoutine(r *model.Routine) error
+	DeleteRoutine(orgID, id string) error
+	SaveRun(r *model.RoutineRun) error
+	GetRun(orgID, id string) (*model.RoutineRun, error)
+	// ListRuns returns the newest runs first, without step output.
+	ListRuns(orgID, serverID string, limit int) ([]model.RoutineRun, error)
+	// ListActiveRuns spans every organisation. It exists only so a restarted
+	// API can pick its runs up again, and must never back a request handler.
+	ListActiveRuns() ([]model.RoutineRun, error)
+	GetServerAccess(orgID, serverID string) (*model.ServerAccess, error)
+	SaveServerAccess(a *model.ServerAccess) error
+	DeleteServerAccess(orgID, serverID string) error
+	GetTelegramOperator(orgID, userID string) (*model.TelegramOperator, error)
+	// FindTelegramOperators returns every Pulse account a Telegram user linked.
+	// The bot has no session, so this is how it learns the organisation.
+	FindTelegramOperators(telegramID int64) ([]model.TelegramOperator, error)
+	SaveTelegramOperator(o *model.TelegramOperator) error
+	DeleteTelegramOperator(orgID, userID string) error
+
 	AppendEvent(e *model.Event) error
 	ListEvents(orgID string, limit int) ([]model.Event, error)
 
 	AppendAudit(e *model.AuditEntry) error
 	ListAudit(orgID string, limit int) ([]model.AuditEntry, error)
 }
+
+// withoutOutput strips a run down to what a list shows.
+func withoutOutput(r *model.RoutineRun) {
+	for i := range r.Steps {
+		r.Steps[i].Output, r.Steps[i].Dropped = "", 0
+	}
+}
+
+// RunsKept is how many runs of one server the history holds.
+const RunsKept = 50

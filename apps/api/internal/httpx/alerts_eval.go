@@ -233,7 +233,12 @@ func metricValueFromSample(raw json.RawMessage, metric string) (float64, bool) {
 	return 0, false
 }
 
+// serverLabel is what people call a server: their own name for it, else its
+// hostname.
 func serverLabel(srv model.Server) string {
+	if srv.Name != "" {
+		return srv.Name
+	}
 	if srv.Hostname != "" {
 		return srv.Hostname
 	}

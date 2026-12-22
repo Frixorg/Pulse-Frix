@@ -186,13 +186,13 @@ manifest.
 
 ---
 
-## The SSH console — the one explicit exception
+## The SSH console and routines — the explicit exceptions
 
-The dashboard's **SSH** tab opens a real terminal on a server. It is the only
-feature in Pulse that can change one, so it is fenced off rather than folded
-into the observability path:
+The dashboard's **SSH** tab opens a real terminal on a server. It and
+[routines](#routines) are the only features in Pulse that can change one, so
+they are fenced off rather than folded into the observability path:
 
-- It is **inert without credentials**. Pulse has no standing access to any
+- It is **inert without credentials**. The console has no standing access to any
   host: every session is opened with an SSH password or key the operator types
   in at that moment, and nothing is stored afterwards. A deployment that wants
   the terminal gone sets `PULSE_SSH_CONSOLE=false`, or builds with
@@ -211,6 +211,17 @@ into the observability path:
   connection until the operator explicitly accepts the new one.
 
 See [SSH_CONSOLE.md](./SSH_CONSOLE.md) for the full description.
+
+### Routines
+
+A routine runs commands an owner or admin saved, when an owner or admin starts
+it from the dashboard or from their linked Telegram account. The agent is not
+involved here either.
+
+Routines do need **standing access**, so it is off until someone connects a
+server for them. Pulse then keeps a key of its own for that server, encrypted,
+which **Disconnect** removes on both sides. Pulse never starts a routine by
+itself: there are no schedules and no triggers. See [ROUTINES.md](./ROUTINES.md).
 
 ---
 

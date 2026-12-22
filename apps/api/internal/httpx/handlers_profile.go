@@ -26,8 +26,9 @@ func avatarPath(avatarURL string) string {
 	return "/api/v1/account/avatar?v=" + auth.HashToken(avatarURL)[:12]
 }
 
-// fetchAvatar downloads a provider's profile photo through the SSRF guard. The
-// type is sniffed from the bytes, so an SVG or HTML payload is never relayed.
+var imageClient = ssrf.SafeClient(10 * time.Second)
+
+// fetchAvatar downloads a provider's profile photo, over https only.
 func fetchAvatar(ctx context.Context, rawURL string) ([]byte, string, error) {
 	u, err := ssrf.Validate(rawURL)
 	if err != nil {
@@ -36,31 +37,37 @@ func fetchAvatar(ctx context.Context, rawURL string) ([]byte, string, error) {
 	if u.Scheme != "https" {
 		return nil, "", errors.New("avatar is not served over https")
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	return fetchImage(ctx, u.String(), maxAvatarBytes)
+}
+
+// fetchImage downloads a small raster image through the SSRF guard. The type is
+// sniffed from the bytes, so an SVG or HTML payload is never relayed.
+func fetchImage(ctx context.Context, rawURL string, maxBytes int64) ([]byte, string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return nil, "", err
 	}
-	resp, err := ssrf.SafeClient(10 * time.Second).Do(req)
+	resp, err := imageClient.Do(req)
 	if err != nil {
 		return nil, "", err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, "", errors.New("avatar: status " + resp.Status)
+		return nil, "", errors.New("image: status " + resp.Status)
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxAvatarBytes+1))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
 	if err != nil {
 		return nil, "", err
 	}
-	if len(body) > maxAvatarBytes {
-		return nil, "", errors.New("avatar is too large")
+	if int64(len(body)) > maxBytes {
+		return nil, "", errors.New("image is too large")
 	}
 	ct := http.DetectContentType(body)
 	switch ct {
-	case "image/jpeg", "image/png", "image/webp", "image/gif":
+	case "image/jpeg", "image/png", "image/webp", "image/gif", "image/x-icon":
 		return body, ct, nil
 	}
-	return nil, "", errors.New("avatar is not an image")
+	return nil, "", errors.New("not an image")
 }
 
 // handleAvatar serves the caller's own profile photo. Relaying it keeps the

@@ -2,6 +2,7 @@
 import { ref, computed, watch, onBeforeUnmount } from "vue";
 import { useServersStore } from "@/stores/servers";
 import type { Server } from "@/api/types";
+import { isOffline, serverName as label } from "@/lib/servers";
 
 const servers = useServersStore();
 const open = ref(false);
@@ -9,11 +10,9 @@ const root = ref<HTMLElement | null>(null);
 
 const current = computed(() => servers.selected);
 
-function label(s: Server) {
-  return s.hostname || s.server_id;
-}
-function dotClass(status?: string) {
-  switch (status) {
+function dotClass(s?: Server | null) {
+  if (s && isOffline(s)) return "down";
+  switch (s?.status) {
     case "HEALTHY":
       return "ok";
     case "DEGRADED":
@@ -44,7 +43,7 @@ onBeforeUnmount(() => document.removeEventListener("click", onDocClick));
 <template>
   <div ref="root" class="ss">
     <button class="ss-btn" :class="{ open }" type="button" @click.stop="toggle">
-      <span class="ss-dot" :class="dotClass(current?.status)"></span>
+      <span class="ss-dot" :class="dotClass(current)"></span>
       <span class="ss-name">{{ current ? label(current) : "No server" }}</span>
       <span class="ss-count">{{ servers.list.length }} connected</span>
       <svg class="ss-caret" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2">
@@ -61,7 +60,7 @@ onBeforeUnmount(() => document.removeEventListener("click", onDocClick));
         type="button"
         @click="pick(s.id)"
       >
-        <span class="ss-dot" :class="dotClass(s.status)"></span>
+        <span class="ss-dot" :class="dotClass(s)"></span>
         <span class="ss-item-name">{{ label(s) }}</span>
         <svg v-if="s.id === servers.selectedId" class="ss-check" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5">
           <path d="M20 6 9 17l-5-5" />

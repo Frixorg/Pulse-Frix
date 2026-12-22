@@ -46,7 +46,7 @@ Everything PulseFrix does is **read-only inspection**. It never starts, stops, e
 
 **It never:** modify a container, write to the Docker socket, edit Nginx/app config, open a firewall port, change SSH, or touch your databases. The install is **non-destructive by default** — see the [Safety Model](./docs/SAFETY_MODEL.md).
 
-The one exception is the opt-in **[SSH console](./docs/SSH_CONSOLE.md)**, where *you* type commands in a real terminal. Even then the agent is not involved: it stays read-only and still never accepts a command from the control plane.
+The exceptions are the opt-in **[SSH console](./docs/SSH_CONSOLE.md)**, where *you* type commands in a real terminal, and **[routines](./docs/ROUTINES.md)**, commands you saved and start yourself. Even then the agent is not involved: it stays read-only and still never accepts a command from the control plane.
 
 ---
 
@@ -55,17 +55,17 @@ The one exception is the opt-in **[SSH console](./docs/SSH_CONSOLE.md)**, where 
 | Page | What it shows |
 |------|---------------|
 | **Dashboard** | "Is my machine healthy?" — health, CPU/RAM/disk/network/uptime, service & container counts, live CPU/memory charts, a full-screen service topology map, recent events |
-| **Containers & services** | Every container (running or not) grouped by project, with image, state, live CPU/mem and ports, plus the sites, proxies and system services on the host |
+| **Stack** | Everything running on the server in one place: containers grouped by project with live CPU, memory and ports; sites, proxies and system services on the host; language runtimes; every listening port with its owner and reach; and the detectors the data comes from |
 | **Domains** | Vhosts from your reverse proxy — proxy target, TLS state + expiry, clickable to open |
 | **Databases** | Postgres, MySQL/MariaDB, Redis, Mongo, and more — detected by port **and container image** |
 | **Network** | Throughput chart, totals, primary interface, per-interface counters (noise filtered) |
 | **Storage** | Capacity donut, used/free, per-filesystem usage bars and inodes |
-| **Inventory** | Everything running on the box in one list — host services and containers side by side, with every listening port attributed to the process, unit or container that owns it. Sockets nobody could be found for are shown, not hidden |
 | **Service Audit** | What talks to what, and what nothing seems to need — proxy routes, shared networks and Compose links, plus flags for stopped containers still on disk, services nothing routes to, idle workloads and orphaned volumes. Every flag shows its evidence and its confidence, core infrastructure is exempt, and **nothing is ever removed** |
 | **Metrics** | CPU, memory, disk, network, load — **all at once**, live, drag-to-reorder, 1h→30d ranges, history |
 | **Logs** | Pick a container and **watch its logs live**; search, copy, and export — always escaped, never raw HTML |
 | **Alerts** | Define rules (metric threshold or container-down) with a for-duration + severity; live **pop-up** when one fires; alerts and scheduled status reports in a **Telegram** channel, group or chat. See [Telegram](./docs/TELEGRAM.md) |
 | **SSH** | A real terminal on the server, in the browser — like PuTTY, with your own credentials. One click sets up key access for you. The agent is not involved and stays read-only. See [SSH Console](./docs/SSH_CONSOLE.md) |
+| **Routines** | Saved commands you run on a server with one click, such as "Redeploy my site", with live step logs. Also from the Telegram bot. See [Routines](./docs/ROUTINES.md) |
 | **Security** | A full read-only audit: exposure, TLS, base images, resource limits, **SSH hardening, privileged flag, blank/default credentials, shared SSH keys, shared memory, cipher suites, security headers, information leakage, rate limiting** — each with the exact resource, why it matters, and a fix. Re-run all or one check, filter by any mix of severities, and export the result as Markdown, CSV or JSON. |
 
 ---

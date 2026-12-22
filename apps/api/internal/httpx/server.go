@@ -45,9 +45,12 @@ type Server struct {
 
 	alerts   *alertEngine
 	telegram *telegramService
+	routines *routineRunner
 
 	// fetchAvatar downloads a provider photo; replaced in tests.
 	fetchAvatar func(ctx context.Context, url string) ([]byte, string, error)
+
+	sites *siteChecker
 
 	nonceOnce   sync.Once
 	nonceCacheV *nonceCache
@@ -85,10 +88,12 @@ func New(cfg *config.Config, st store.Store, logger *slog.Logger) *Server {
 		setupLimiter:  NewLimiter(0.1, 5),  // first-boot provisioning attempts
 		alerts:        newAlertEngine(),
 		fetchAvatar:   fetchAvatar,
+		sites:         newSiteChecker(cfg.PublicURL),
 
 		telegramLimiter: NewLimiter(0.2, 5), // link codes and on-demand messages
 	}
 	s.telegram = newTelegramService(s, telegram.New(cfg.TelegramAPIURL, cfg.TelegramBotToken))
+	s.routines = newRoutineRunner(s)
 	return s
 }
 
@@ -131,6 +136,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/servers", s.requirePerm(rbac.ServerRead, s.handleListServers))
 	mux.HandleFunc("GET /api/v1/servers/{id}", s.requirePerm(rbac.ServerRead, s.handleGetServer))
 	mux.HandleFunc("GET /api/v1/servers/{id}/summary", s.requirePerm(rbac.ServerRead, s.handleServerSummary))
+	mux.HandleFunc("PATCH /api/v1/servers/{id}", s.requirePerm(rbac.ServerManage, s.handleRenameServer))
 	mux.HandleFunc("DELETE /api/v1/servers/{id}", s.requirePerm(rbac.ServerManage, s.handleDeleteServer))
 
 	// Discovery-derived views
@@ -141,6 +147,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/servers/{id}/databases", s.requirePerm(rbac.ServerRead, s.handleDatabases))
 	mux.HandleFunc("GET /api/v1/servers/{id}/applications", s.requirePerm(rbac.ServerRead, s.handleApplications))
 	mux.HandleFunc("GET /api/v1/servers/{id}/domains", s.requirePerm(rbac.ServerRead, s.handleDomains))
+	mux.HandleFunc("GET /api/v1/servers/{id}/domains/{fqdn}/check", s.requirePerm(rbac.ServerRead, s.handleDomainCheck))
+	mux.HandleFunc("GET /api/v1/servers/{id}/domains/{fqdn}/image", s.requirePerm(rbac.ServerRead, s.handleDomainImage))
 	// Unified host-vs-container inventory, correlated from the same snapshot.
 	mux.HandleFunc("GET /api/v1/servers/{id}/inventory", s.requirePerm(rbac.ServerRead, s.handleInventory))
 	// Service relationships plus advisory findings about what nothing needs.
@@ -167,6 +175,25 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/servers/{id}/ssh/sessions/{sid}/input", s.requirePerm(rbac.SSHExec, s.handleSSHInput))
 	mux.HandleFunc("GET /api/v1/servers/{id}/ssh/sessions/{sid}", s.requirePerm(rbac.SSHExec, s.handleSSHGet))
 	mux.HandleFunc("DELETE /api/v1/servers/{id}/ssh/sessions/{sid}", s.requirePerm(rbac.SSHExec, s.handleSSHClose))
+
+	// Routines: saved commands run with one click. Same permission as a console,
+	// because writing one is as good as having a shell.
+	mux.HandleFunc("GET /api/v1/servers/{id}/routines", s.requirePerm(rbac.SSHExec, s.handleRoutines))
+	mux.HandleFunc("POST /api/v1/servers/{id}/routines", s.requirePerm(rbac.SSHExec, s.handleRoutineCreate))
+	mux.Handle("POST /api/v1/servers/{id}/routine-access",
+		s.sshLimiter.Middleware()(s.requirePerm(rbac.SSHExec, s.handleRoutineConnect)))
+	mux.HandleFunc("DELETE /api/v1/servers/{id}/routine-access", s.requirePerm(rbac.SSHExec, s.handleRoutineDisconnect))
+	mux.HandleFunc("GET /api/v1/servers/{id}/routine-folders", s.requirePerm(rbac.SSHExec, s.handleRoutineFolders))
+	mux.HandleFunc("PUT /api/v1/routines/{rid}", s.requirePerm(rbac.SSHExec, s.handleRoutineUpdate))
+	mux.HandleFunc("DELETE /api/v1/routines/{rid}", s.requirePerm(rbac.SSHExec, s.handleRoutineDelete))
+	mux.HandleFunc("POST /api/v1/routines/{rid}/run", s.requirePerm(rbac.SSHExec, s.handleRoutineRun))
+	mux.HandleFunc("GET /api/v1/routine-runs/{run}", s.requirePerm(rbac.SSHExec, s.handleRunGet))
+	mux.HandleFunc("POST /api/v1/routine-runs/{run}/stop", s.requirePerm(rbac.SSHExec, s.handleRunStop))
+	// Which Telegram account is this person's, so the bot can run routines.
+	mux.HandleFunc("GET /api/v1/account/telegram", s.requireAuth(s.handleOperatorGet))
+	mux.Handle("POST /api/v1/account/telegram",
+		s.telegramLimiter.Middleware()(s.requirePerm(rbac.SSHExec, s.handleOperatorInvite)))
+	mux.HandleFunc("DELETE /api/v1/account/telegram", s.requireAuth(s.handleOperatorDelete))
 
 	// Agents & enrollment
 	mux.HandleFunc("POST /api/v1/agents/enrollment-tokens", s.requirePerm(rbac.ServerManage, s.handleCreateEnrollment))
@@ -209,10 +236,17 @@ func (s *Server) Handler() http.Handler {
 }
 
 // RunBackground runs work that is not tied to a request until ctx is cancelled.
-func (s *Server) RunBackground(ctx context.Context) { s.telegram.run(ctx) }
+func (s *Server) RunBackground(ctx context.Context) {
+	s.routines.resume()
+	s.telegram.run(ctx)
+}
 
-// Shutdown releases long-lived resources (open SSH consoles).
-func (s *Server) Shutdown() { s.ssh.Shutdown() }
+// Shutdown releases long-lived resources: open SSH consoles, and the
+// connections routines are followed over. The routines themselves carry on.
+func (s *Server) Shutdown() {
+	s.routines.cancel()
+	s.ssh.Shutdown()
+}
 
 // HTTPServer returns a configured *http.Server with sane timeouts.
 func (s *Server) HTTPServer() *http.Server {

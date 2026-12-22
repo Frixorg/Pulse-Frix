@@ -11,6 +11,7 @@ import type {
   ScanState,
   FindingSeverity,
 } from "@/api/types";
+import { serverName } from "@/lib/servers";
 import PageHeader from "@/components/PageHeader.vue";
 import EmptyState from "@/components/EmptyState.vue";
 
@@ -226,7 +227,7 @@ const exportGroups = computed<ExportGroup[]>(() =>
 );
 
 function exportBaseName(ext: string) {
-  const host = (selected.value?.hostname || selected.value?.server_id || "server").replace(/[^a-zA-Z0-9._-]/g, "-");
+  const host = serverName(selected.value).replace(/[^a-zA-Z0-9._-]/g, "-");
   const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
   return `pulse-security-${host}-${stamp}.${ext}`;
 }
@@ -244,7 +245,7 @@ function download(filename: string, mime: string, body: string) {
 
 function exportMeta() {
   return {
-    server: selected.value?.hostname || selected.value?.server_id || "",
+    server: selected.value ? serverName(selected.value) : "",
     exported_at: new Date().toISOString(),
     scan_finished_at: scan.value?.finished_at || scan.value?.started_at || null,
     scan_mode: scan.value?.mode ?? null,

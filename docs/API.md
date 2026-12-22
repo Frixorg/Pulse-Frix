@@ -98,6 +98,7 @@ CRUD scoped to the caller's org; `user.manage` / `org.manage` required for write
 | GET | `/servers` | `server.read` |
 | GET | `/servers/{id}` | `server.read` |
 | GET | `/servers/{id}/summary` | `server.read` — health/CPU/RAM/disk/net/uptime |
+| PATCH | `/servers/{id}` | `server.manage` — `{"name":"Main shop"}`, up to 60 characters; `""` goes back to the hostname |
 | DELETE | `/servers/{id}` | `server.manage` — removes from Pulse only |
 
 ### Agents & enrollment — `/api/v1/agents`
@@ -176,6 +177,11 @@ It usually means the agent could not read `/proc/<pid>/fd`.
 `GET /servers/{id}/domains` → DNS, HTTP(S) status, latency, TLS validity + expiry.
 Domain checks pass through the [SSRF guard](./THREAT_MODEL.md#t5-ssrf).
 
+`GET /servers/{id}/domains/{fqdn}/check[?fresh=1]` opens the site and returns status, latency,
+title, certificate, and whether it allows being shown in a frame. `GET …/image?kind=icon|cover`
+serves its icon or share image. Both answer only for domains that server publishes, never reach
+private addresses, and are cached for 5 minutes.
+
 ### Metrics — `/api/v1/metrics`
 
 `GET /servers/{id}/metrics?query=<name>[,<name>…]&range=1h|6h|24h|7d|30d|custom` — the API
@@ -248,6 +254,24 @@ credentials supplied per request. Requires the `ssh.exec` permission
 
 `ssh.connect`, `ssh.disconnect` and `ssh.setup` are audited. See
 [SSH_CONSOLE.md](./SSH_CONSOLE.md).
+
+### Routines
+
+All need `ssh.exec`. See [ROUTINES.md](./ROUTINES.md).
+
+- `GET /servers/{id}/routines` — routines, recent runs without output, and the
+  login in use (never the key).
+- `POST /servers/{id}/routines`, `PUT /routines/{rid}`, `DELETE /routines/{rid}` —
+  `{ name, dir, steps: [{ name, run }], telegram, timeout_minutes }`.
+- `POST /servers/{id}/routine-access` — same body as `ssh/setup`; installs and
+  stores Pulse's key. `DELETE` forgets it and returns `{ key_removed }`.
+- `GET /servers/{id}/routine-folders` — git checkouts found on the server.
+- `POST /routines/{rid}/run` — starts a run. `409 ROUTINE_BUSY` if it is already
+  running, `409 ROUTINE_NO_ACCESS` if the server is not connected.
+- `GET /routine-runs/{run}?step=N&offset=B` — a run; output only from byte `B` of
+  step `N` on. `POST /routine-runs/{run}/stop` ends it.
+- `GET|POST|DELETE /account/telegram` — the caller's own linked Telegram account;
+  `POST` returns a one-time link.
 
 ### Audit — `/api/v1/audit`
 

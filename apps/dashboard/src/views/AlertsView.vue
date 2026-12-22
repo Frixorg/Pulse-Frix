@@ -20,6 +20,7 @@ const canManage = computed(() => auth.can("alert.manage"));
 const actionErr = ref("");
 
 const rules = ref<Alert[]>([]);
+const rulesLoaded = ref(false);
 const instances = ref<AlertInstance[]>([]);
 const containers = ref<string[]>([]);
 
@@ -46,6 +47,7 @@ function sev(s: string) {
 async function loadRules() {
   try {
     rules.value = (await api.alerts()).data ?? [];
+    rulesLoaded.value = true;
   } catch {
     rules.value = [];
   }
@@ -157,7 +159,7 @@ watch(() => selected.value?.id, loadContainers);
       <button v-if="canManage" class="new-alert" type="button" @click="openForm">+ Define an alert</button>
     </div>
 
-    <TelegramPanel />
+    <TelegramPanel :rules="rulesLoaded ? rules.length : undefined" @define="openForm" />
 
     <!-- Firing now -->
     <h3 class="sec-title">Firing now</h3>

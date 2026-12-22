@@ -15,9 +15,9 @@ Reference implementation: [`apps/dashboard`](../apps/dashboard).
 ## Navigation
 
 ```text
-Dashboard · Servers · Containers & services · Runtimes · Domains ·
-Network · Storage · Databases · Logs · SSH · Alerts · Metrics ·
-Infrastructure · Security · Integrations · Settings
+Dashboard · Servers · Stack · Domains ·
+Network · Storage · Databases · Logs · Routines · SSH · Alerts · Metrics ·
+Security · Settings
 ```
 
 ---
@@ -65,6 +65,13 @@ Internet → Nginx → { Frontend, API → { PostgreSQL, Redis } }
 ```
 
 Dependency-aware: shows when a service is down while its dependencies are healthy.
+
+## Routines view
+
+One card per routine for the selected server: its folder, its steps and how the
+last run went. **Run** opens the run: steps as a timeline, the running step's log
+underneath, and the result. Closing it does not stop the run. A server that is
+not connected yet shows the connect form first. Hidden from viewers.
 
 ## Security view
 

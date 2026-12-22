@@ -168,7 +168,7 @@ func (s *Server) handleSSHSetup(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
 	defer cancel()
 
-	result, err := s.ssh.Setup(ctx, creds, srv.Hostname)
+	result, err := s.ssh.Setup(ctx, creds, sshx.ConsoleKey, srv.Hostname)
 	creds.Password, creds.PrivateKey, creds.Passphrase = "", "", ""
 	if err != nil {
 		s.audit.Record(p.OrgID, p.Email, "ssh.setup", "failure", clientIP(r), map[string]any{

@@ -34,6 +34,18 @@ type agentResource struct {
 	DetectedBy string            `json:"detected_by"`
 }
 
+// agentDetector reports how one of the agent's detectors did on its last run.
+type agentDetector struct {
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	Version    string `json:"version"`
+	Available  bool   `json:"available"`
+	Reason     string `json:"reason,omitempty"`
+	Count      int    `json:"count"`
+	DurationMS int64  `json:"duration_ms"`
+	Error      string `json:"error,omitempty"`
+}
+
 type agentTopology struct {
 	Nodes []map[string]any `json:"nodes"`
 	Edges []map[string]any `json:"edges"`
@@ -45,6 +57,7 @@ type agentSnapshot struct {
 	Hostname       string          `json:"hostname"`
 	GeneratedAt    time.Time       `json:"generated_at"`
 	DurationMS     int64           `json:"duration_ms"`
+	Detectors      []agentDetector `json:"detectors"`
 	Resources      []agentResource `json:"resources"`
 	Topology       *agentTopology  `json:"topology,omitempty"`
 }

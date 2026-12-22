@@ -1,338 +1,274 @@
 <script setup lang="ts">
-import { ref, watch, computed, onMounted } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { storeToRefs } from "pinia";
 import { useServersStore } from "@/stores/servers";
 import { api } from "@/api/client";
 import type { Resource } from "@/api/types";
 import PageHeader from "@/components/PageHeader.vue";
 import EmptyState from "@/components/EmptyState.vue";
-import StatCard from "@/components/cards/StatCard.vue";
+import RefreshButton from "@/components/RefreshButton.vue";
+import DriveMap, { type DrivePart } from "@/components/storage/DriveMap.vue";
+import ProjectBlocks from "@/components/storage/ProjectBlocks.vue";
 import { bytes } from "@/lib/format";
+import { num as maybe, str } from "@/lib/resources";
+import { tintOf } from "@/lib/tint";
 
-const servers = useServersStore();
-const { selected } = storeToRefs(servers);
-const fsRows = ref<Resource[]>([]);
-const projRows = ref<Resource[]>([]);
-const dockerSum = ref<Resource | null>(null);
+const { selected } = storeToRefs(useServersStore());
+const all = ref<Resource[]>([]);
+const loading = ref(false);
+const loaded = ref(false);
+const updatedAt = ref<number | null>(null);
+const picked = ref("");
 
-function num(r: Resource, k: string): number {
-  return Number(r.attributes?.[k] ?? 0);
-}
+const num = (r: Resource, k: string) => maybe(r, k) ?? 0;
+const bySize = (type: string) =>
+  all.value.filter((r) => r.type === type && num(r, "total_bytes") > 0).sort((a, b) => num(b, "total_bytes") - num(a, "total_bytes"));
+const disks = computed(() => bySize("filesystem"));
+// Without "/", an extra disk is told apart by where people mount those.
+const main = computed(
+  () => disks.value.find((r) => r.name === "/") ?? disks.value.find((r) => !/^\/(mnt|media|data|backups?|srv|home|boot)(\/|$)/.test(r.name)) ?? disks.value[0],
+);
+const others = computed(() => disks.value.filter((r) => r !== main.value));
+const docker = computed(() => all.value.find((r) => r.type === "docker_storage"));
+const projects = computed(() =>
+  bySize("storage_group").map((r) => ({
+    id: r.id,
+    name: r.name.replace(/[-_]/g, " "),
+    total: num(r, "total_bytes"),
+    volumes: num(r, "volume_bytes"),
+    layers: num(r, "writable_bytes"),
+    volumeCount: num(r, "volume_count"),
+    containers: num(r, "container_count"),
+  })),
+);
+const biggest = computed(() => projects.value[0]?.total ?? 1);
+const writers = computed(() =>
+  all.value
+    .filter((r) => r.type === "container_storage")
+    .sort((a, b) => num(b, "writable_bytes") - num(a, "writable_bytes"))
+    .slice(0, 6),
+);
+
+// The agent may see the disk through one of its own mounts, so the path is
+// not a useful name for it.
+const mainTitle = computed(() => (main.value?.name === "/" ? "System disk" : "Main disk"));
+const about = (r: Resource) => [str(r, "device").replace("/dev/", ""), str(r, "fstype"), bytes(num(r, "total_bytes"))].filter(Boolean).join(" · ");
+const parts = computed<DrivePart[]>(() => {
+  const used = main.value ? num(main.value, "used_bytes") : 0;
+  if (!docker.value) return [{ label: "Used", bytes: used, color: "#5b9df5" }];
+  const d = docker.value;
+  const out: DrivePart[] = [
+    { label: "Docker images", bytes: num(d, "images_bytes"), color: "#5b9df5" },
+    { label: "Docker volumes", bytes: num(d, "volume_bytes"), color: "#4cc38a", hint: "Databases and uploads" },
+    { label: "Container layers", bytes: num(d, "writable_bytes"), color: "#d9a93a", hint: "Written inside containers" },
+  ];
+  const known = out.reduce((s, p) => s + p.bytes, 0);
+  // Docker keeps its data on another disk: do not charge it to this one.
+  if (known > used) return [{ label: "Used", bytes: used, color: "#5b9df5" }];
+  return [...out, { label: "Everything else", bytes: used - known, color: "#9a86f0", hint: "System, logs and other files" }];
+});
+const level = (n: number) => (n >= 90 ? "var(--pulse-down)" : n >= 75 ? "var(--pulse-degraded)" : "var(--pulse-accent)");
 
 async function load() {
-  if (!selected.value) return;
+  const id = selected.value?.id;
+  if (!id) return;
+  loading.value = true;
   try {
-    const snap = await api.discovery(selected.value.id);
-    const all = snap.resources ?? [];
-    fsRows.value = all
-      .filter((r) => r.type === "filesystem" && num(r, "total_bytes") > 0)
-      .sort((a, b) => num(b, "total_bytes") - num(a, "total_bytes"));
-    projRows.value = all
-      .filter((r) => r.type === "storage_group" && num(r, "total_bytes") > 0)
-      .sort((a, b) => num(b, "total_bytes") - num(a, "total_bytes"));
-    dockerSum.value = all.find((r) => r.type === "docker_storage") ?? null;
+    const got = (await api.discovery(id)).resources ?? [];
+    if (id !== selected.value?.id) return;
+    all.value = got;
+    updatedAt.value = Date.now();
   } catch {
-    fsRows.value = [];
-    projRows.value = [];
-    dockerSum.value = null;
+    if (id === selected.value?.id && !updatedAt.value) all.value = [];
+  } finally {
+    if (id === selected.value?.id) {
+      loading.value = false;
+      loaded.value = true;
+    }
   }
 }
 onMounted(load);
-watch(selected, load);
-
-const primary = computed(() => fsRows.value.find((r) => r.name === "/") ?? fsRows.value[0] ?? null);
-const primaryUsed = computed(() => (primary.value ? num(primary.value, "used_pct") : 0));
-const totalCap = computed(() => fsRows.value.reduce((s, r) => s + num(r, "total_bytes"), 0));
-const totalUsed = computed(() => fsRows.value.reduce((s, r) => s + num(r, "used_bytes"), 0));
-const totalFree = computed(() => Math.max(0, totalCap.value - totalUsed.value));
-
-const projMax = computed(() => projRows.value.reduce((m, r) => Math.max(m, num(r, "total_bytes")), 0));
-function projPct(r: Resource, key: string) {
-  return projMax.value > 0 ? (num(r, key) / projMax.value) * 100 : 0;
-}
-function prettyProject(name: string) {
-  return name.replace(/[-_]/g, " ");
-}
-
-function barTone(pct: number) {
-  return pct >= 90 ? "down" : pct >= 75 ? "warn" : "ok";
-}
+watch(
+  () => selected.value?.id,
+  () => {
+    all.value = [];
+    picked.value = "";
+    loaded.value = false;
+    updatedAt.value = null;
+    load();
+  },
+);
 </script>
 
 <template>
   <div>
-    <PageHeader
-      title="Storage"
-      subtitle="Filesystems and disk usage per project."
-    />
-    <EmptyState v-if="fsRows.length === 0 && projRows.length === 0" title="No filesystems discovered" />
-    <template v-else>
-      <div class="top">
-        <div class="card donut-card">
-          <div class="card-title">{{ primary?.name || "Root" }} usage</div>
-          <div class="donut-wrap">
-            <svg viewBox="0 0 42 42" class="donut">
-              <circle class="ring" cx="21" cy="21" r="15.9155" fill="transparent" stroke-width="4" />
-              <circle
-                class="seg"
-                :class="barTone(primaryUsed)"
-                cx="21"
-                cy="21"
-                r="15.9155"
-                fill="transparent"
-                stroke-width="4"
-                :stroke-dasharray="`${primaryUsed} ${100 - primaryUsed}`"
-                stroke-dashoffset="25"
-                stroke-linecap="round"
-              />
-              <text x="21" y="20.5" class="donut-num">{{ primaryUsed }}%</text>
-              <text x="21" y="26" class="donut-sub">used</text>
-            </svg>
-          </div>
-          <div class="legend">
-            <span><i class="dot used"></i>Used {{ bytes(primary ? num(primary, "used_bytes") : 0) }}</span>
-            <span><i class="dot free"></i>Free {{ bytes(primary ? num(primary, "total_bytes") - num(primary, "used_bytes") : 0) }}</span>
-          </div>
-        </div>
+    <PageHeader title="Storage" subtitle="What fills the disk, and which project put it there.">
+      <template #actions><RefreshButton :loading="loading" :updated-at="updatedAt" :disabled="!selected" @refresh="load" /></template>
+    </PageHeader>
+    <EmptyState v-if="loaded && !disks.length && !projects.length" title="No disks discovered" />
 
-        <div class="cards">
-          <StatCard label="Total capacity" :value="bytes(totalCap)" />
-          <StatCard
-            label="Used"
-            :value="bytes(totalUsed)"
-            :percent="totalCap ? (totalUsed / totalCap) * 100 : 0"
-            :tone="barTone(totalCap ? (totalUsed / totalCap) * 100 : 0) === 'ok' ? 'healthy' : barTone(totalCap ? (totalUsed / totalCap) * 100 : 0) === 'warn' ? 'degraded' : 'down'"
-          />
-          <StatCard label="Free" :value="bytes(totalFree)" />
-          <StatCard label="Filesystems" :value="fsRows.length" />
+    <DriveMap v-if="main" class="block" :title="mainTitle" :subtitle="about(main)" :total="num(main, 'total_bytes')" :parts="parts" />
+    <p v-if="main && num(main, 'inode_pct') >= 80" class="warn">
+      {{ num(main, "inode_pct") }}% of the disk's file slots are used. When they run out, no new files can be created even with space left.
+    </p>
+
+    <section v-if="others.length" class="block">
+      <h2>Other disks</h2>
+      <div class="bays">
+        <div v-for="r in others" :key="r.id" class="bay" :style="{ '--p': `${Math.min(100, num(r, 'used_pct'))}%`, '--c': level(num(r, 'used_pct')) }">
+          <div class="b-top"><b>{{ r.name }}</b><strong>{{ num(r, "used_pct") }}%</strong></div>
+          <span class="meter"><i></i></span>
+          <small>{{ bytes(num(r, "total_bytes") - num(r, "used_bytes")) }} free · {{ about(r) }}</small>
         </div>
       </div>
+    </section>
 
-      <!-- Docker footprint (from `docker system df`) -->
-      <div v-if="dockerSum" class="docker-strip">
-        <StatCard label="Docker images" :value="bytes(num(dockerSum, 'images_bytes'))" />
-        <StatCard label="Docker volumes" :value="bytes(num(dockerSum, 'volume_bytes'))" />
-        <StatCard label="Container layers" :value="bytes(num(dockerSum, 'writable_bytes'))" />
-        <StatCard label="Docker total" :value="bytes(num(dockerSum, 'total_bytes'))" />
-      </div>
+    <section v-if="projects.length" class="block">
+      <h2>By project</h2>
+      <p class="sub">Volumes plus what containers wrote themselves. Images are shared, so they are not counted here.</p>
+      <ProjectBlocks v-model="picked" :projects="projects" />
+      <ul class="rows">
+        <li v-for="p in projects" :key="p.id" :class="{ on: picked === p.id }" :style="{ '--c': tintOf(p.name) }">
+          <i class="sw"></i>
+          <span class="n"><b>{{ p.name }}</b><small>{{ p.containers }} {{ p.containers === 1 ? "container" : "containers" }}, {{ p.volumeCount }} {{ p.volumeCount === 1 ? "volume" : "volumes" }}</small></span>
+          <span class="meter"><i :style="{ width: `${(p.total / biggest) * 100}%` }"></i></span>
+          <span class="split">{{ bytes(p.volumes) }} volumes<br />{{ bytes(p.layers) }} layers</span>
+          <strong>{{ bytes(p.total) }}</strong>
+        </li>
+      </ul>
+    </section>
 
-      <!-- Storage by project: attributes disk use to real Compose projects -->
-      <div v-if="projRows.length" class="card mb overflow-x-auto">
-        <div class="card-title-row">
-          <div class="card-title">Storage by project</div>
-          <span class="legend2"><i class="sw vol"></i>volumes <i class="sw wr"></i>container layers</span>
-        </div>
-        <table class="table">
-          <thead>
-            <tr><th>Project</th><th>Usage</th><th>Volumes</th><th>Layers</th><th>Total</th><th>Containers</th></tr>
-          </thead>
-          <tbody>
-            <tr v-for="r in projRows" :key="r.id">
-              <td class="font-medium">{{ prettyProject(r.name) }}</td>
-              <td class="usage-cell">
-                <div class="sbar">
-                  <i class="vol" :style="{ width: projPct(r, 'volume_bytes') + '%' }"></i>
-                  <i class="wr" :style="{ width: projPct(r, 'writable_bytes') + '%' }"></i>
-                </div>
-              </td>
-              <td class="font-mono text-xs">{{ bytes(num(r, "volume_bytes")) }}</td>
-              <td class="font-mono text-xs">{{ bytes(num(r, "writable_bytes")) }}</td>
-              <td class="font-mono text-xs font-medium">{{ bytes(num(r, "total_bytes")) }}</td>
-              <td class="font-mono text-xs text-muted">{{ num(r, "container_count") }}</td>
-            </tr>
-          </tbody>
-        </table>
-        <p class="note">Volume + writable-layer sizes come from Docker. Bind-mounted data dirs are counted under the filesystem they live on, above.</p>
+    <section v-if="writers.length" class="block">
+      <h2>Containers writing to themselves</h2>
+      <p class="sub">This data is outside any volume and is lost when the container is recreated.</p>
+      <div class="bays">
+        <div v-for="r in writers" :key="r.id" class="bay slim"><b>{{ r.name }}</b><strong>{{ bytes(num(r, "writable_bytes")) }}</strong></div>
       </div>
-
-      <div class="card overflow-x-auto">
-        <div class="card-title">Filesystems</div>
-        <table class="table">
-          <thead>
-            <tr><th>Mount</th><th>Usage</th><th>Used</th><th>Total</th><th>Used %</th><th>Inodes %</th></tr>
-          </thead>
-          <tbody>
-            <tr v-for="r in fsRows" :key="r.id">
-              <td class="font-medium">{{ r.name }}</td>
-              <td class="usage-cell">
-                <div class="bar"><i :class="barTone(num(r, 'used_pct'))" :style="{ width: Math.min(100, num(r, 'used_pct')) + '%' }"></i></div>
-              </td>
-              <td class="font-mono text-xs">{{ bytes(num(r, "used_bytes")) }}</td>
-              <td class="font-mono text-xs">{{ bytes(num(r, "total_bytes")) }}</td>
-              <td class="font-mono text-xs" :class="{ 'text-down': num(r, 'used_pct') >= 90, 'text-degraded': num(r, 'used_pct') >= 75 && num(r, 'used_pct') < 90 }">{{ num(r, "used_pct") }}%</td>
-              <td class="font-mono text-xs" :class="{ 'text-degraded': num(r, 'inode_pct') >= 80 }">{{ num(r, "inode_pct") }}%</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </template>
+    </section>
   </div>
 </template>
 
 <style scoped>
-.top {
-  display: grid;
-  grid-template-columns: 260px 1fr;
-  gap: 14px;
-  margin-bottom: 14px;
+.block {
+  margin-bottom: 36px;
 }
-.donut-card {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-}
-.donut-wrap {
-  width: 160px;
-  margin: 8px auto 4px;
-}
-.donut {
-  width: 100%;
-}
-.ring {
-  stroke: var(--pulse-surface-2);
-}
-.seg {
-  transition: stroke-dasharray 0.5s ease;
-}
-.seg.ok {
-  stroke: var(--pulse-accent);
-}
-.seg.warn {
-  stroke: var(--pulse-degraded);
-}
-.seg.down {
-  stroke: var(--pulse-down);
-}
-.donut-num {
-  font-family: var(--pulse-font-display);
-  font-size: 8px;
+h2 {
+  margin: 0 0 12px;
+  font-size: 18px;
   font-weight: 700;
-  fill: var(--pulse-text);
-  text-anchor: middle;
 }
-.donut-sub {
-  font-size: 3px;
-  fill: var(--pulse-text-muted);
-  text-anchor: middle;
-  text-transform: uppercase;
-  letter-spacing: 0.1em;
+.sub {
+  margin: -8px 0 14px;
+  font-size: 13px;
+  color: var(--pulse-text-muted);
 }
-.legend {
-  display: flex;
-  gap: 16px;
+.warn {
+  margin: -20px 0 30px;
+  font-size: 13px;
+  color: var(--pulse-degraded);
+}
+.bays {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr));
+  gap: 12px;
+}
+.bay {
+  padding: 14px 16px;
+  border-radius: 12px;
+  border: 1px solid var(--pulse-border);
+  background: var(--pulse-solid);
+}
+.bay small,
+.rows small,
+.split {
   font-size: 12px;
   color: var(--pulse-text-muted);
-  margin-top: 6px;
 }
-.legend .dot {
-  display: inline-block;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  margin-right: 6px;
-}
-.dot.used {
-  background: var(--pulse-accent);
-}
-.dot.free {
-  background: var(--pulse-surface-2);
-  border: 1px solid var(--pulse-border);
-}
-.cards {
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 12px;
-}
-.docker-strip {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 12px;
-  margin-bottom: 14px;
-}
-.mb {
-  margin-bottom: 14px;
-}
-.card-title-row {
+.b-top,
+.slim {
   display: flex;
-  align-items: center;
   justify-content: space-between;
   gap: 12px;
-  flex-wrap: wrap;
+  font-size: 13.5px;
 }
-.legend2 {
-  font-size: 11px;
-  color: var(--pulse-text-muted);
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
+.b-top b,
+.slim b {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.legend2 .sw {
-  display: inline-block;
-  width: 10px;
-  height: 10px;
+.slim strong {
+  white-space: nowrap;
+}
+.meter {
+  display: block;
+  height: 6px;
+  overflow: hidden;
   border-radius: 3px;
-  margin: 0 2px 0 8px;
+  background: color-mix(in srgb, var(--pulse-text-muted) 18%, transparent);
 }
-.legend2 .sw.vol {
-  background: var(--pulse-accent);
-}
-.legend2 .sw.wr {
-  background: #38bdf8;
-}
-.usage-cell {
-  width: 200px;
-}
-.bar {
-  height: 7px;
-  border-radius: 4px;
-  background: var(--pulse-surface-2);
-  overflow: hidden;
-}
-.bar i {
+.meter i {
   display: block;
+  width: var(--p);
+  min-width: 3px;
   height: 100%;
-  border-radius: 4px;
+  border-radius: 3px;
+  background: var(--c);
+  transition: width 0.4s;
 }
-.bar i.ok {
-  background: var(--pulse-accent);
+.bay .meter {
+  margin: 9px 0 7px;
 }
-.bar i.warn {
-  background: var(--pulse-degraded);
+.rows {
+  margin: 14px 0 0;
+  padding: 0;
+  list-style: none;
 }
-.bar i.down {
-  background: var(--pulse-down);
+.rows li {
+  display: grid;
+  grid-template-columns: 12px minmax(150px, 1.1fr) 1.6fr 150px 74px;
+  align-items: center;
+  gap: 14px;
+  padding: 9px 10px;
+  border-radius: 9px;
+  font-size: 13px;
 }
-.sbar {
-  display: flex;
-  height: 7px;
-  border-radius: 4px;
-  background: var(--pulse-surface-2);
-  overflow: hidden;
+.rows li + li {
+  border-top: 1px solid var(--pulse-border);
 }
-.sbar i {
+.rows li.on {
+  background: color-mix(in srgb, var(--c) 14%, transparent);
+}
+.sw {
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  background: var(--c);
+}
+.n {
+  min-width: 0;
+}
+.n b {
+  overflow-wrap: anywhere;
+}
+.n small {
   display: block;
-  height: 100%;
 }
-.sbar i.vol {
-  background: var(--pulse-accent);
+.rows strong {
+  text-align: right;
 }
-.sbar i.wr {
-  background: #38bdf8;
-}
-.note {
-  font-size: 11.5px;
-  color: var(--pulse-text-muted);
-  margin-top: 10px;
-}
-@media (max-width: 900px) {
-  .top {
-    grid-template-columns: 1fr;
+@media (max-width: 760px) {
+  .rows li {
+    grid-template-columns: 12px 1fr auto;
+    gap: 8px 12px;
   }
-  .cards {
-    grid-template-columns: repeat(2, 1fr);
+  .rows .meter {
+    grid-column: 2 / 4;
+    order: 5;
   }
-  .docker-strip {
-    grid-template-columns: repeat(2, 1fr);
+  .split {
+    display: none;
   }
 }
 </style>

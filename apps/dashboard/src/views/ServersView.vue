@@ -1,15 +1,21 @@
 <script setup lang="ts">
-import { ref, onMounted } from "vue";
+import { onBeforeUnmount, ref, onMounted } from "vue";
 import { storeToRefs } from "pinia";
 import { useRouter } from "vue-router";
 import { useServersStore } from "@/stores/servers";
-import type { Server } from "@/api/types";
+import { api } from "@/api/client";
+import type { Server, ServerSummary } from "@/api/types";
 import PageHeader from "@/components/PageHeader.vue";
 import EmptyState from "@/components/EmptyState.vue";
 import HealthBadge from "@/components/status/HealthBadge.vue";
 import OnboardingConnect from "@/components/OnboardingConnect.vue";
 import RefreshButton from "@/components/RefreshButton.vue";
-import { timeAgo } from "@/lib/format";
+import SegControl from "@/components/SegControl.vue";
+import ServerName from "@/components/ServerName.vue";
+import ServerRack from "@/components/servers/ServerRack.vue";
+import { bytes, timeAgo, uptime } from "@/lib/format";
+import { persisted } from "@/lib/persisted";
+import { isOffline, serverName } from "@/lib/servers";
 
 const servers = useServersStore();
 const { list, loading } = storeToRefs(servers);
@@ -21,8 +27,39 @@ const lastUpdated = ref<number | null>(null);
 async function refresh() {
   await servers.load();
   lastUpdated.value = Date.now();
+  const got = await Promise.allSettled(list.value.map((s) => api.summary(s.id)));
+  const next: Record<string, ServerSummary> = {};
+  got.forEach((r, i) => {
+    const id = list.value[i]?.id;
+    if (r.status === "fulfilled") next[r.value.server.id] = r.value;
+    else if (id && summaries.value[id]) next[id] = summaries.value[id];
+  });
+  summaries.value = next;
 }
-onMounted(refresh);
+let poll: number | undefined;
+onMounted(() => {
+  refresh();
+  poll = window.setInterval(() => document.visibilityState === "visible" && !loading.value && refresh(), 20_000);
+});
+onBeforeUnmount(() => clearInterval(poll));
+
+const summaries = ref<Record<string, ServerSummary>>({});
+const view = persisted("pulse-servers-view", ["cards", "table"] as const);
+const alerts = (id: string) => {
+  const c = summaries.value[id]?.counts;
+  return c ? c.alerts_critical + c.alerts_warning : 0;
+};
+const hardware = (id: string) => {
+  const s = summaries.value[id];
+  if (!s) return "";
+  return [
+    s.cpu_cores && `${s.cpu_cores} ${s.cpu_cores === 1 ? "core" : "cores"}`,
+    s.mem_total_bytes && `${bytes(s.mem_total_bytes)} RAM`,
+    s.disk_total_bytes && `${bytes(s.disk_total_bytes)} disk`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+};
 
 const target = ref<Server | null>(null);
 const removing = ref(false);
@@ -85,6 +122,7 @@ async function removeFromDashboard() {
             </svg>
             Add server
           </button>
+          <SegControl v-if="list.length" v-model="view" class="view" label="View" :options="[{ value: 'cards', label: 'Cards' }, { value: 'table', label: 'Table' }]" />
         </div>
       </template>
     </PageHeader>
@@ -93,10 +131,35 @@ async function removeFromDashboard() {
       title="No servers yet"
       message="Run the installer on a VPS. In cloud mode the agent dials out and appears here automatically."
     />
+    <div v-else-if="view === 'cards'" class="fleet">
+      <article v-for="s in list" :key="s.id" class="srv" @click="open(s.id)">
+        <ServerRack :cpu="summaries[s.id]?.cpu_percent" :memory="summaries[s.id]?.mem_used_pct" :disk="summaries[s.id]?.disk_used_pct" :offline="isOffline(s)" />
+        <div class="who">
+          <h2><ServerName :server="s" /></h2>
+          <span class="state" :class="{ off: isOffline(s) }">{{ isOffline(s) ? "Offline" : "Online" }}</span>
+        </div>
+        <p class="sub">
+          <template v-if="s.name && s.hostname">{{ s.hostname }}<br /></template>
+          {{ hardware(s.id) }}
+        </p>
+        <dl>
+          <div><dt>Uptime</dt><dd>{{ isOffline(s) ? "–" : uptime(summaries[s.id]?.uptime_sec ?? 0) }}</dd></div>
+          <div><dt>Containers</dt><dd>{{ summaries[s.id]?.counts.containers_running ?? "–" }}</dd></div>
+          <div><dt>Domains</dt><dd>{{ summaries[s.id]?.counts.domains_online ?? "–" }}</dd></div>
+          <div><dt>Alerts</dt><dd :class="{ hot: alerts(s.id) }">{{ alerts(s.id) }}</dd></div>
+        </dl>
+        <footer>
+          <span>Last seen {{ timeAgo(s.last_seen_at) }}</span>
+          <button class="rm-btn rm-danger" @click.stop="target = s; err = ''">Remove</button>
+          <button class="rm-btn go" @click.stop="open(s.id)">Open</button>
+        </footer>
+      </article>
+    </div>
     <div v-else class="card overflow-x-auto">
       <table class="table">
         <thead>
           <tr>
+            <th>Name</th>
             <th>Hostname</th>
             <th>Server ID</th>
             <th>Mode</th>
@@ -107,7 +170,8 @@ async function removeFromDashboard() {
         </thead>
         <tbody>
           <tr v-for="s in list" :key="s.id" class="row" @click="open(s.id)">
-            <td class="font-medium">{{ s.hostname || "—" }}</td>
+            <td class="font-medium"><ServerName :server="s" /></td>
+            <td class="text-muted">{{ s.hostname || "—" }}</td>
             <td class="font-mono text-xs text-muted">{{ s.server_id }}</td>
             <td class="text-muted">{{ s.mode }}</td>
             <td><HealthBadge :status="s.status" /></td>
@@ -130,7 +194,7 @@ async function removeFromDashboard() {
     <div v-if="target" class="overlay" @click.self="target = null">
       <div class="modal">
         <div class="modal-head">
-          <h2 class="modal-title">Remove {{ target.hostname || target.server_id }}</h2>
+          <h2 class="modal-title">Remove {{ serverName(target) }}</h2>
           <button class="x" aria-label="Close" @click="target = null">✕</button>
         </div>
 
@@ -197,6 +261,98 @@ async function removeFromDashboard() {
 .row:hover {
   background: var(--pulse-surface-2);
 }
+.fleet {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr));
+  gap: 18px;
+}
+.srv {
+  min-width: 0;
+  padding: 16px;
+  border-radius: 18px;
+  border: 1px solid var(--pulse-border);
+  background: var(--pulse-surface);
+  cursor: pointer;
+  transition: border-color 0.2s;
+}
+.srv:hover {
+  border-color: var(--pulse-accent);
+}
+/* The units ease apart, like a rack being opened. */
+.srv:hover :deep(.unit:first-of-type) {
+  transform: translateY(-2px);
+}
+.srv:hover :deep(.unit:last-of-type) {
+  transform: translateY(2px);
+}
+.who {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-top: 14px;
+}
+.who h2 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 32px;
+}
+.state {
+  line-height: 32px;
+  font-size: 12.5px;
+  color: var(--pulse-healthy);
+}
+.state.off,
+dd.hot {
+  color: var(--pulse-down);
+}
+.sub {
+  min-height: 18px;
+  margin: 0 0 14px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--pulse-text-muted);
+  overflow-wrap: anywhere;
+}
+.srv dl {
+  display: grid;
+  grid-template-columns: repeat(4, auto);
+  justify-content: space-between;
+  gap: 10px;
+  margin: 0;
+}
+.srv dt {
+  font-size: 11.5px;
+  color: var(--pulse-text-muted);
+}
+.srv dd {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+}
+.srv footer {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--pulse-border);
+  font-size: 12px;
+  color: var(--pulse-text-muted);
+}
+.srv footer span {
+  flex: 1;
+}
+.srv .go {
+  color: var(--pulse-text);
+}
+@media (prefers-reduced-motion: reduce) {
+  .srv :deep(.unit) {
+    transform: none !important;
+  }
+}
 .rm-btn {
   display: inline-flex;
   align-items: center;
@@ -220,16 +376,16 @@ async function removeFromDashboard() {
   cursor: default;
 }
 .rm-danger {
-  color: #fca5a5;
+  color: var(--pulse-down);
   border-color: transparent;
 }
 .rm-danger:hover {
-  color: #fecaca;
+  color: var(--pulse-down);
   background: rgba(248, 113, 113, 0.12);
   border-color: rgba(248, 113, 113, 0.35);
 }
 .rm-confirm {
-  color: #fca5a5;
+  color: var(--pulse-down);
   background: rgba(248, 113, 113, 0.14);
   border-color: rgba(248, 113, 113, 0.4);
 }

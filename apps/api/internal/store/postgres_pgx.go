@@ -280,7 +280,7 @@ func (p *Postgres) DeleteSessionsForUser(userID string) error {
 }
 
 func (p *Postgres) ListServers(orgID string) ([]model.Server, error) {
-	rows, err := p.db.Query(`SELECT id,org_id,server_id,hostname,mode,status,COALESCE(last_seen_at,to_timestamp(0)),created_at FROM servers WHERE org_id=$1 ORDER BY hostname`, orgID)
+	rows, err := p.db.Query(`SELECT id,org_id,server_id,hostname,name,mode,status,COALESCE(last_seen_at,to_timestamp(0)),created_at FROM servers WHERE org_id=$1 ORDER BY hostname`, orgID)
 	if err != nil {
 		return nil, err
 	}
@@ -288,7 +288,7 @@ func (p *Postgres) ListServers(orgID string) ([]model.Server, error) {
 	var out []model.Server
 	for rows.Next() {
 		var s model.Server
-		if err := rows.Scan(&s.ID, &s.OrgID, &s.ServerID, &s.Hostname, &s.Mode, &s.Status, &s.LastSeenAt, &s.CreatedAt); err != nil {
+		if err := rows.Scan(&s.ID, &s.OrgID, &s.ServerID, &s.Hostname, &s.Name, &s.Mode, &s.Status, &s.LastSeenAt, &s.CreatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, s)
@@ -298,8 +298,8 @@ func (p *Postgres) ListServers(orgID string) ([]model.Server, error) {
 
 func (p *Postgres) GetServer(orgID, id string) (*model.Server, error) {
 	s := &model.Server{}
-	err := p.db.QueryRow(`SELECT id,org_id,server_id,hostname,mode,status,COALESCE(last_seen_at,to_timestamp(0)),created_at FROM servers WHERE org_id=$1 AND id=$2`, orgID, id).
-		Scan(&s.ID, &s.OrgID, &s.ServerID, &s.Hostname, &s.Mode, &s.Status, &s.LastSeenAt, &s.CreatedAt)
+	err := p.db.QueryRow(`SELECT id,org_id,server_id,hostname,name,mode,status,COALESCE(last_seen_at,to_timestamp(0)),created_at FROM servers WHERE org_id=$1 AND id=$2`, orgID, id).
+		Scan(&s.ID, &s.OrgID, &s.ServerID, &s.Hostname, &s.Name, &s.Mode, &s.Status, &s.LastSeenAt, &s.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -317,6 +317,17 @@ func (p *Postgres) UpsertServer(orgID string, s *model.Server) error {
 		ON CONFLICT (org_id,server_id) DO UPDATE SET hostname=EXCLUDED.hostname,mode=EXCLUDED.mode,status=EXCLUDED.status,last_seen_at=EXCLUDED.last_seen_at`,
 		s.ID, orgID, s.ServerID, s.Hostname, s.Mode, s.Status, s.LastSeenAt)
 	return err
+}
+
+func (p *Postgres) RenameServer(orgID, id, name string) error {
+	res, err := p.db.Exec(`UPDATE servers SET name=$3 WHERE org_id=$1 AND id=$2`, orgID, id, name)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 func (p *Postgres) DeleteServer(orgID, id string) error {

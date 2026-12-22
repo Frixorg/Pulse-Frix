@@ -6,6 +6,9 @@ import { useAuthStore } from "@/stores/auth";
 import ToggleSwitch from "@/components/ToggleSwitch.vue";
 import { timeAgo } from "@/lib/format";
 
+const props = defineProps<{ rules?: number }>();
+defineEmits<{ (e: "define"): void }>();
+
 const auth = useAuthStore();
 const canManage = computed(() => auth.can("alert.manage"));
 
@@ -155,18 +158,25 @@ onBeforeUnmount(() => {
     <!-- Linking -->
     <div v-if="pending" class="link">
       <ol>
-        <li>
-          <b>Add @{{ state?.bot_username }} to your chat</b>
-          <span>In a channel it needs to be an admin that can post messages.</span>
+        <li :class="{ done: pending.started_by }">
+          <b>Open the bot and press Start</b>
+          <span v-if="pending.started_by">Opened by {{ pending.started_by }}. Now choose where the messages go.</span>
+          <span v-else>This tells @{{ state?.bot_username }} that you are the one connecting it.</span>
           <span class="go">
-            <a :href="pending.channel_url" target="_blank" rel="noopener">Channel</a>
-            <a :href="pending.group_url" target="_blank" rel="noopener">Group</a>
-            <a :href="pending.direct_url" target="_blank" rel="noopener">Direct chat</a>
+            <a :href="pending.direct_url" target="_blank" rel="noopener" :class="{ quiet: pending.started_by }">{{ pending.started_by ? "Open again" : "Open the bot" }}</a>
           </span>
         </li>
         <li>
-          <b>Post this code there</b>
-          <span>It proves the chat is yours. You can delete the message afterwards.</span>
+          <b>Add it to your channel or group</b>
+          <span>The bot offers these buttons too. It connects the moment you add it, and says so in the chat.</span>
+          <span class="go">
+            <a :href="pending.channel_url" target="_blank" rel="noopener" :class="{ quiet: !pending.started_by }">Add to a channel</a>
+            <a :href="pending.group_url" target="_blank" rel="noopener" :class="{ quiet: !pending.started_by }">Add to a group</a>
+          </span>
+        </li>
+        <li class="alt">
+          <b>Already added the bot?</b>
+          <span>Post this code in that chat instead. In a group, send <code>/start</code> and then the code.</span>
           <span class="code">
             <code>{{ pending.code }}</code>
             <button type="button" @click="copy">{{ copied ? "Copied" : "Copy" }}</button>
@@ -175,7 +185,7 @@ onBeforeUnmount(() => {
       </ol>
       <div class="wait">
         <i aria-hidden="true"></i>
-        <span role="status">Waiting for the code. It works for {{ minutesLeft }} more {{ minutesLeft === 1 ? "minute" : "minutes" }}.</span>
+        <span role="status">{{ pending.started_by ? "Waiting for you to add the bot." : "Waiting for you to open the bot." }} {{ minutesLeft }} {{ minutesLeft === 1 ? "minute" : "minutes" }} left.</span>
         <button type="button" class="ghost" :disabled="!!busy" @click="cancel">Cancel</button>
       </div>
       <p v-if="pending.error" class="err">{{ pending.error }}</p>
@@ -184,6 +194,10 @@ onBeforeUnmount(() => {
     <!-- Connected -->
     <template v-if="chat && s && !pending">
       <p v-if="chat.last_error" class="err">{{ chat.last_error }}</p>
+      <p v-if="props.rules === 0 && canManage" class="next">
+        <span><b>Next: define an alert.</b> The chat is connected, but nothing can fire until there is a rule to watch.</span>
+        <button type="button" class="primary" @click="$emit('define')">Define an alert</button>
+      </p>
       <div class="cols">
         <fieldset :disabled="!canManage || !!busy">
           <div class="row">
@@ -365,6 +379,39 @@ code {
   border: 1px solid var(--pulse-border);
   counter-increment: step;
   font-size: 13px;
+}
+.link li.done {
+  border-color: var(--pulse-healthy);
+}
+.link li.done b::before {
+  content: "✓ ";
+  color: var(--pulse-healthy);
+}
+.link li.alt {
+  background: none;
+  border-style: dashed;
+}
+.link .alt b::before {
+  content: "";
+}
+.go a.quiet {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--pulse-border);
+  color: var(--pulse-text);
+}
+.next {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+  margin: 16px 0 0;
+  padding: 13px 15px;
+  border-radius: 13px;
+  background: color-mix(in srgb, var(--tg) 13%, var(--pulse-solid));
+  font-size: 13.5px;
+}
+.next span {
+  flex: 1 1 260px;
 }
 .link li b::before {
   content: counter(step) ". ";

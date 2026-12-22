@@ -62,6 +62,12 @@ type LogQuery struct {
 	Limit  int
 }
 
+// PasswordAccount is one account that signs in with an email and password.
+type PasswordAccount struct {
+	Email  string
+	Member model.Membership
+}
+
 // Store is the control-plane persistence interface.
 type Store interface {
 	// --- auth ---
@@ -71,6 +77,10 @@ type Store interface {
 	// GetMembership resolves a user's role in an org by user id (not email), so
 	// it works for identity-provider users who share no email address.
 	GetMembership(orgID, userID string) (*model.Membership, error)
+
+	// ListPasswordAccounts returns every account that signs in with an email and
+	// password, oldest first. Recovery on a self-hosted control plane uses it.
+	ListPasswordAccounts() ([]PasswordAccount, error)
 
 	// UpsertOIDCUser finds the user for (provider, subject) or, on first login,
 	// creates a new tenant (org + owner user). Email may be empty. The name fills
@@ -134,6 +144,9 @@ type Store interface {
 	EnsureServer(orgID, serverID, hostname string, now time.Time, status model.Health) error
 
 	CreateEnrollmentToken(t *model.EnrollmentToken) error
+	// RenewEnrollmentToken creates the token, or gives an unused one a new
+	// expiry. A token that was used stays used.
+	RenewEnrollmentToken(t *model.EnrollmentToken) error
 	ConsumeEnrollmentToken(hash string, now time.Time) (*model.EnrollmentToken, error)
 	CreateAgent(a *model.Agent) error
 	GetAgentByAgentID(agentID string) (*model.Agent, error)

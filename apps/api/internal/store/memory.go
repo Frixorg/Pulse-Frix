@@ -184,6 +184,21 @@ func (m *Memory) CountUsers() (int, error) {
 	return len(m.users), nil
 }
 
+func (m *Memory) ListPasswordAccounts() ([]PasswordAccount, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	var out []PasswordAccount
+	for id, u := range m.users {
+		if mem := m.memberships[id]; mem != nil && u.PasswordHash != "" && u.Email != "" {
+			out = append(out, PasswordAccount{Email: u.Email, Member: *mem})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		return m.users[out[i].Member.UserID].CreatedAt.Before(m.users[out[j].Member.UserID].CreatedAt)
+	})
+	return out, nil
+}
+
 func (m *Memory) UpdateUserEmail(orgID, userID, email string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -366,6 +381,15 @@ func (m *Memory) CreateEnrollmentToken(t *model.EnrollmentToken) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.enrollments[t.TokenHash] = t
+	return nil
+}
+
+func (m *Memory) RenewEnrollmentToken(t *model.EnrollmentToken) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if old, ok := m.enrollments[t.TokenHash]; !ok || old.UsedAt == nil {
+		m.enrollments[t.TokenHash] = t
+	}
 	return nil
 }
 

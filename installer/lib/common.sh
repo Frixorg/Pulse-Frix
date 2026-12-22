@@ -43,6 +43,18 @@ env_value() {
   as_root sed -n "s/^$2=//p" "$1" 2>/dev/null | head -n 1 || true
 }
 
+# container_env prints the value of KEY a Pulse container was started with.
+container_env() {
+  have docker || return 0
+  docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$1" 2>/dev/null \
+    | sed -n "s/^$2=//p" | head -n 1 || true
+}
+
+# pulse_sql runs SQL from stdin in Pulse's own database container.
+pulse_sql() {
+  as_root docker exec -i pulse-postgres psql -U pulse -d pulse -qtAX -v ON_ERROR_STOP=1 "$@"
+}
+
 # port_in_use returns 0 if a TCP port is currently listening.
 port_in_use() {
   local port="$1"

@@ -69,12 +69,27 @@ func (s *Server) issueSession(w http.ResponseWriter, r *http.Request, orgID, use
 		Value:    cookieValue,
 		Path:     "/",
 		HttpOnly: true,
-		Secure:   s.cfg.Env == "production",
+		Secure:   s.secureCookie(r),
 		SameSite: http.SameSiteLaxMode,
 		Expires:  sess.ExpiresAt,
 		MaxAge:   int(s.cfg.SessionTTL().Seconds()),
 	})
 	return nil
+}
+
+// secureCookie reports whether the session cookie may be limited to HTTPS. A
+// self-hosted dashboard is often opened as http://<ip>:<port>, where browsers
+// drop a Secure cookie: sign-in seems to work and every request after it is
+// refused. So there it follows the connection the browser really used.
+func (s *Server) secureCookie(r *http.Request) bool {
+	if s.cfg.Env != "production" {
+		return false
+	}
+	if !s.cfg.SelfHosted() || r.TLS != nil {
+		return true
+	}
+	return strings.HasPrefix(r.Header.Get("Origin"), "https://") ||
+		strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
 }
 
 // clearSessionCookie expires the session cookie in the browser. Its attributes

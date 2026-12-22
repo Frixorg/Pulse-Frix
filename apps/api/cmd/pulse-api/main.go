@@ -6,6 +6,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -17,7 +18,6 @@ import (
 	"github.com/frix-me/pulse/api/internal/auth"
 	"github.com/frix-me/pulse/api/internal/config"
 	"github.com/frix-me/pulse/api/internal/httpx"
-	"github.com/frix-me/pulse/api/internal/model"
 	"github.com/frix-me/pulse/api/internal/store"
 )
 
@@ -32,10 +32,22 @@ func main() {
 		os.Exit(1)
 	}
 
+	if len(os.Args) > 1 {
+		if os.Args[1] != "recover" {
+			logger.Error("unknown command", "command", os.Args[1])
+			os.Exit(2)
+		}
+		if err := recoverLogin(httpx.New(cfg, st, logger)); err != nil {
+			fmt.Fprintln(os.Stderr, "recover:", err)
+			os.Exit(1)
+		}
+		return
+	}
+
 	bootstrapOwner(st, logger)
-	bootstrapEnrollment(st, logger, cfg)
 
 	srv := httpx.New(cfg, st, logger)
+	srv.AdmitLocalAgent()
 	httpServer := srv.HTTPServer()
 
 	go func() {
@@ -81,8 +93,14 @@ func bootstrapOwner(st store.Store, logger *slog.Logger) {
 		logger.Error("bootstrap: ADMIN_EMAIL is not valid", "error", err)
 		return
 	}
-	if _, _, err := st.FindLoginByEmail(email); err == nil {
-		return // already exists
+	// Only the very first start seeds. The email may have been changed in
+	// Settings since, and seeding the old one again would open a second, empty
+	// account beside the one that holds the servers.
+	if n, err := st.CountUsers(); err != nil || n > 0 {
+		if err != nil {
+			logger.Warn("bootstrap: could not count accounts", "error", err)
+		}
+		return
 	}
 	// A weak seeded password is refused outright rather than silently baked
 	// into a deployment that is about to be exposed to the internet.
@@ -103,6 +121,20 @@ func bootstrapOwner(st store.Store, logger *slog.Logger) {
 	logger.Info("bootstrap: seeded initial administrator", "email", email)
 }
 
+// recoverLogin is `pulse-api recover`, run on the host itself by someone who can
+// no longer reach their servers in the dashboard.
+func recoverLogin(srv *httpx.Server) error {
+	email, password, joined, err := srv.RecoverLogin()
+	if err != nil {
+		return err
+	}
+	if joined > 0 {
+		fmt.Printf("Joined %d other account(s); their servers are in this one now.\n", joined)
+	}
+	fmt.Printf("Sign in on any device with:\n  Email:    %s\n  Password: %s\nChange the password in Settings afterwards.\n", email, password)
+	return nil
+}
+
 // firstEnv returns the first non-empty environment variable among keys.
 func firstEnv(keys ...string) string {
 	for _, k := range keys {
@@ -111,31 +143,4 @@ func firstEnv(keys ...string) string {
 		}
 	}
 	return ""
-}
-
-// bootstrapEnrollment seeds a single enrollment token (from the environment) so
-// the local agent can enroll over the same secure enroll+ingest path used in
-// cloud mode. Set by the installer for self-hosted deployments. The token value
-// is provided out-of-band (env) and only its hash is stored.
-func bootstrapEnrollment(st store.Store, logger *slog.Logger, cfg *config.Config) {
-	plain := os.Getenv("PULSE_BOOTSTRAP_ENROLLMENT_TOKEN")
-	ownerEmail := auth.NormalizeEmail(firstEnv("ADMIN_EMAIL", "PULSE_BOOTSTRAP_EMAIL"))
-	if plain == "" || ownerEmail == "" {
-		return
-	}
-	_, mem, err := st.FindLoginByEmail(ownerEmail)
-	if err != nil || mem == nil {
-		return
-	}
-	tok := &model.EnrollmentToken{
-		OrgID:     mem.OrgID,
-		TokenHash: auth.HashToken(plain),
-		ExpiresAt: time.Now().Add(24 * time.Hour),
-	}
-	if err := st.CreateEnrollmentToken(tok); err != nil {
-		logger.Warn("bootstrap: could not seed enrollment token", "error", err)
-		return
-	}
-	_ = cfg
-	logger.Info("bootstrap: seeded enrollment token for self-hosted agent")
 }

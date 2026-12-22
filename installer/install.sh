@@ -26,6 +26,8 @@ DRY_RUN=0
 PULSE_HOME="${PULSE_HOME:-/opt/pulse}"
 STATE_DIR="$PULSE_HOME/state"
 MANIFEST="$PULSE_HOME/pulse-manifest.json"
+SELF_HOSTED_HERE=0   # a self-hosted Pulse already lives on this host
+HAS_ACCOUNTS=0       # its database already holds an account
 
 usage() {
   cat <<EOF
@@ -140,19 +142,52 @@ precheck() {
   if [ "${free_kb:-0}" -lt 1048576 ]; then
     die "Less than 1 GB free on /. Pulse needs a little room; aborting to be safe."
   fi
+  if self_hosted_here; then SELF_HOSTED_HERE=1; fi
   if [ "$MODE" = "cloud" ] && [ -z "$ENROLL_TOKEN" ]; then
     die "cloud mode requires --enrollment-token (generate one in the dashboard)"
   fi
-  # Only SELF-HOSTED (local) mode brings up a full stack that would collide with
-  # an existing control plane on this host. CLOUD mode just starts an isolated
-  # outbound agent, so it's safe to run here — that's exactly how you monitor
-  # the control-plane host itself.
-  if [ "$MODE" = "local" ] && have docker && docker ps --format '{{.Names}}' 2>/dev/null | grep -qx "pulse-api"; then
+  # The dashboard's "connect a server" command, run on the host that dashboard
+  # itself lives on. An agent-only install would replace this stack's
+  # configuration and secrets, so bring the whole stack up to date instead; its
+  # own agent connects with the key.
+  if [ "$MODE" = "cloud" ] && [ "$SELF_HOSTED_HERE" = 1 ]; then
+    key_is_ours || die "This host runs its own self-hosted Pulse, and the key is not from its dashboard (or that Pulse is stopped).
+    To start or update the Pulse on this host, run:
+      sudo bash installer/install.sh --mode local"
+    info "This key belongs to the Pulse on this host — updating it in place"
+    MODE="local"
+  fi
+  # A self-hosted stack is updated in place. A cloud control plane is not ours to
+  # replace; its host is monitored with a cloud-mode agent instead.
+  if [ "$MODE" = "local" ] && [ "$SELF_HOSTED_HERE" = 0 ] && have docker && docker ps --format '{{.Names}}' 2>/dev/null | grep -qx "pulse-api"; then
     die "This host already runs a Pulse stack (pulse-api); the self-hosted installer would collide with it.
     To monitor THIS host, use cloud mode instead:
       sudo PULSE_API_URL=https://pulse.frix.me bash installer/install.sh --mode cloud --enrollment-token <token>"
   fi
   ok "Prechecks passed"
+}
+
+# self_hosted_here tells whether this host already has a self-hosted Pulse. The
+# container is asked too, because older versions of this script let an agent-only
+# install overwrite the .env.
+self_hosted_here() {
+  if [ -d "$PULSE_HOME" ] && [ "$(env_value "$PULSE_HOME/.env" PULSE_MODE)" = "local" ]; then return 0; fi
+  [ "$(container_env pulse-api PULSE_MODE)" = "local" ]
+}
+
+# key_is_ours tells whether the Pulse on this host issued the enrollment key.
+key_is_ours() {
+  local hash; hash="$(printf '%s' "$ENROLL_TOKEN" | sha256sum | cut -d' ' -f1)"
+  [ "$(echo "SELECT 1 FROM enrollment_tokens WHERE token_hash='$hash'" | pulse_sql 2>/dev/null)" = "1" ]
+}
+
+# current_port prints the port this host's dashboard was installed on.
+current_port() {
+  local p; p="$(env_value "$PULSE_HOME/.env" DASHBOARD_PORT)"
+  if [ -z "$p" ] && have docker; then
+    p="$(docker inspect -f '{{range .HostConfig.PortBindings}}{{range .}}{{.HostPort}}{{end}}{{end}}' pulse-dashboard 2>/dev/null || true)"
+  fi
+  printf '%s' "$p"
 }
 
 # =============================================================================
@@ -178,16 +213,26 @@ plan() {
   fi
 
   # Choose a safe, unused dashboard port. NEVER assume 3000/9090/9100 are free.
-  if [ -n "$DASH_PORT" ]; then
+  # An installed dashboard keeps its address: every device has it bookmarked.
+  local kept_port=""
+  if [ "$SELF_HOSTED_HERE" = 1 ]; then kept_port="$(current_port)"; fi
+  if [ -n "$kept_port" ] && [ "${DASH_PORT:-$kept_port}" = "$kept_port" ] \
+    && { docker ps --format '{{.Names}}' 2>/dev/null | grep -qx pulse-dashboard || ! port_in_use "$kept_port"; }; then
+    DASH_PORT="$kept_port"
+  elif [ -n "$DASH_PORT" ]; then
     if port_in_use "$DASH_PORT"; then die "requested --dashboard-port $DASH_PORT is in use"; fi
   else
     DASH_PORT="$(find_free_port 3210)" || die "could not find a free port in 3210-3410"
+    if [ -n "$kept_port" ]; then warn "port $kept_port is taken; the dashboard moves to $DASH_PORT"; fi
   fi
 
   log ""
   log "${C_BOLD}SAFE INSTALLATION PLAN${C_RESET}"
   log ""
   log "The installer ${C_BOLD}WILL${C_RESET}:"
+  if [ "$SELF_HOSTED_HERE" = 1 ]; then
+    ok "update the Pulse already installed here, keeping its accounts, servers, settings and secrets"
+  fi
   ok "create an isolated monitoring network (pulse-net)"
   ok "create monitoring containers (namespaced pulse-*)"
   ok "create dedicated data directories under ${PULSE_HOME}"
@@ -235,22 +280,23 @@ apply() {
   # password it was created with, and stored server keys only decrypt with the
   # session secret of that time. So whatever an earlier install chose stays.
   local kept
-  kept="$(env_value "$env_file" PULSE_SESSION_SECRET)"; session_secret="${kept:-$session_secret}"
-  kept="$(env_value "$env_file" PULSE_JWT_SIGNING_KEY)"; jwt_key="${kept:-$jwt_key}"
+  kept="$(kept_value PULSE_SESSION_SECRET)"; session_secret="${kept:-$session_secret}"
+  kept="$(kept_value PULSE_JWT_SIGNING_KEY)"; jwt_key="${kept:-$jwt_key}"
   kept="$(env_value "$env_file" POSTGRES_PASSWORD)"; db_pass="${kept:-$db_pass}"
+  if [ -z "$DOMAIN" ]; then DOMAIN="$(env_value "$env_file" DASHBOARD_DOMAIN)"; fi
 
   # Self-hosted bootstrap: create an initial admin + a local enrollment token so
   # the agent can enroll over the same secure enroll+ingest path as cloud mode.
-  kept="$(env_value "$env_file" ADMIN_EMAIL)"
-  ADMIN_EMAIL="${kept:-${ADMIN_EMAIL:-admin@${DOMAIN:-localhost}}}"
-  kept="$(env_value "$env_file" ADMIN_PASSWORD)"
+  kept="$(kept_value ADMIN_EMAIL)"
+  # Older versions wrote admin@localhost, which the API refuses as an address.
+  if [ "$kept" = "admin@localhost" ]; then kept=""; fi
+  ADMIN_EMAIL="${kept:-${ADMIN_EMAIL:-admin@${DOMAIN:-pulse.local}}}"
+  kept="$(kept_value ADMIN_PASSWORD)"
   ADMIN_PASSWORD="${kept:-$(gen_secret | cut -c1-20)}"
-  local api_url agent_mode local_enroll
-  if [ "$MODE" = "cloud" ]; then
-    api_url="${PULSE_API_URL:-https://pulse.frix.me}"; agent_mode="cloud"; local_enroll="$ENROLL_TOKEN"
-  else
-    api_url="http://pulse-api:8080"; agent_mode="cloud"; local_enroll="pst_local_$(gen_secret | cut -c1-24)"
-  fi
+  local api_url agent_mode local_enroll extra
+  api_url="http://pulse-api:8080"; agent_mode="cloud"
+  local_enroll="${ENROLL_TOKEN:-pst_local_$(gen_secret | cut -c1-24)}"
+  extra="$(kept_settings "$env_file")"
 
   as_root tee "$env_file" >/dev/null <<EOF
 PULSE_MODE=$MODE
@@ -290,6 +336,8 @@ APP_MODE=self_hosted
 # --- agent ---
 AGENT_MODE=$agent_mode
 AGENT_ENROLLMENT_TOKEN=$local_enroll
+# --- your own settings, kept from before (the last value counts) ---
+$extra
 EOF
   as_root chmod 600 "$env_file"
   ok "wrote isolated configuration to $env_file (0600)"
@@ -299,19 +347,60 @@ EOF
 
   if [ "$HAS_DOCKER" = 1 ] && [ "$HAS_COMPOSE" = 1 ]; then
     info "Starting isolated Pulse stack (compose project: pulse)..."
-    local compose_cmd compose_file; compose_cmd="$(compose_binary)"
-    if [ "$MODE" = "cloud" ]; then
-      compose_file="infrastructure/docker-compose.agent.yml"  # outbound agent only
-    else
-      compose_file="docker-compose.yml"                        # full self-hosted stack
-    fi
+    local compose_cmd; compose_cmd="$(compose_binary)"
+    open_database "$compose_cmd" "$env_file" "$db_pass"
     ( cd "$REPO_ROOT" && as_root $compose_cmd --env-file "$env_file" -p pulse \
-        -f "$compose_file" up -d ) \
-      || die "compose failed; run './installer/uninstall.sh' to remove anything this run created"
+        -f docker-compose.yml up -d --build ) \
+      || die "compose failed; your accounts and servers are untouched. Fix the error above and run this again"
     ok "Pulse stack started on the isolated pulse-net network"
   else
     warn "Docker/Compose not detected — skipping container stack."
     warn "Install Docker to enable container discovery + the monitoring stack."
+  fi
+}
+
+# kept_value prints what an earlier install chose for KEY: from its .env, or from
+# the running API when that file was lost.
+kept_value() {
+  local v; v="$(env_value "$PULSE_HOME/.env" "$1")"
+  if [ -z "$v" ] && [ "$SELF_HOSTED_HERE" = 1 ]; then v="$(container_env pulse-api "$1")"; fi
+  printf '%s' "$v"
+}
+
+# kept_settings prints the settings the operator changed or added themselves, so
+# an update does not silently drop them (a Telegram bot, retention, ...).
+kept_settings() {
+  local k v
+  if [ "$SELF_HOSTED_HERE" != 1 ]; then return 0; fi
+  for k in TELEGRAM_BOT_TOKEN TELEGRAM_API_URL PULSE_SSH_CONSOLE PULSE_SETUP_WIZARD PULSE_CORS_ORIGINS; do
+    v="$(kept_value "$k")"
+    if [ -n "$v" ]; then printf '%s=%s\n' "$k" "$v"; fi
+  done
+  for k in METRICS_RETENTION METRICS_MAX_DISK MONITORING_CPU_LIMIT MONITORING_MEMORY_LIMIT; do
+    v="$(env_value "$PULSE_HOME/.env" "$k")"
+    if [ -n "$v" ]; then printf '%s=%s\n' "$k" "$v"; fi
+  done
+}
+
+# open_database starts the database alone and makes it accept the password in the
+# .env. A database keeps the password it was created with, so after an uninstall
+# or a lost .env the API would be locked out of accounts that are all still there.
+open_database() {
+  ( cd "$REPO_ROOT" && as_root $1 --env-file "$2" -p pulse -f docker-compose.yml up -d pulse-postgres ) \
+    || die "could not start the database"
+  local ready=0
+  for _ in $(seq 1 60); do
+    # Over TCP: the first start answers on its socket before it is really up.
+    if as_root docker exec pulse-postgres pg_isready -h 127.0.0.1 -U pulse >/dev/null 2>&1; then ready=1; break; fi
+    sleep 1
+  done
+  [ "$ready" = 1 ] || die "the database did not start; see 'docker logs pulse-postgres'"
+  echo "ALTER USER pulse PASSWORD :'pw'" | pulse_sql -v pw="$3" >/dev/null \
+    || die "could not open the existing database"
+  local n; n="$(echo "SELECT count(*) FROM users" | pulse_sql 2>/dev/null || echo 0)"
+  if [ "${n:-0}" -gt 0 ]; then
+    HAS_ACCOUNTS=1
+    ok "found your earlier accounts and servers; they stay as they are"
   fi
 }
 
@@ -359,7 +448,12 @@ report() {
   log "Mode:       $MODE"
   log "Config:     $PULSE_HOME"
   log "Manifest:   $MANIFEST"
-  if [ "$MODE" = "local" ] && [ -n "${ADMIN_EMAIL:-}" ]; then
+  if [ "$HAS_ACCOUNTS" = 1 ]; then
+    log ""
+    log "${C_BOLD}Sign in the way you did before.${C_RESET} Your servers are in that account on every device."
+    log "Forgot the sign-in, or see an empty dashboard? Run this here:"
+    log "  docker exec pulse-api pulse-api recover"
+  elif [ -n "${ADMIN_EMAIL:-}" ]; then
     log ""
     log "${C_BOLD}Initial sign-in (shown once — store it safely):${C_RESET}"
     log "  Email:    ${ADMIN_EMAIL}"

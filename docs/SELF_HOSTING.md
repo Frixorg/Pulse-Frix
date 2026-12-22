@@ -90,11 +90,37 @@ The final install report ends with the line that matters most:
 Existing services modified: 0
 ```
 
+## Another device, a reboot, or installing again
+
+- **Another device:** open the same address and sign in with the same account.
+  Nothing has to run on the VPS again.
+- **Reboot:** the stack starts by itself, with everything in it.
+- **Running the installer again** updates Pulse in place. Accounts, servers,
+  settings, secrets and the port stay. That also goes for the "connect a server"
+  command from the dashboard, if it is run on the host Pulse itself lives on.
+- **Forgot the sign-in, or an empty dashboard where servers used to be:**
+
+  ```bash
+  docker exec pulse-api pulse-api recover
+  ```
+
+  It sets a new password for the first account, prints it, and joins any second
+  account an older version opened by mistake.
+- **A wiped disk** (the provider's "rebuild" or "reinstall OS") takes the
+  database with it. Only a copy kept somewhere else brings that back:
+
+  ```bash
+  docker exec pulse-postgres pg_dump -U pulse pulse | gzip > pulse-backup.sql.gz
+  ```
+
 ## Uninstall
 
 ```bash
-pulse uninstall
+sudo bash installer/uninstall.sh
 ```
+
+The Docker volumes with your accounts and history stay, and installing again
+picks them up. The script prints how to delete them too.
 
 Removes **only** Pulse-created resources (from the installation manifest). Your
 containers, networks, databases, Nginx config, and applications are left untouched.

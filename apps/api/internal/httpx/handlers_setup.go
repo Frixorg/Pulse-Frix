@@ -112,6 +112,8 @@ func (s *Server) handleSetupComplete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	s.AdmitLocalAgent()
+
 	if err := s.issueSession(w, r, org.ID, user.ID); err != nil {
 		// The account exists and is usable; only the auto-login failed.
 		s.audit.Record(org.ID, email, "setup.complete", "success", clientIP(r), nil)

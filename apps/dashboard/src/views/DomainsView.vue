@@ -11,7 +11,7 @@ import SearchBox from "@/components/SearchBox.vue";
 import SegControl from "@/components/SegControl.vue";
 import SitePreview from "@/components/domains/SitePreview.vue";
 import { framesBlocked } from "@/components/domains/frames";
-import { persisted } from "@/lib/persisted";
+import { choice } from "@/lib/prefs";
 
 const { selected } = storeToRefs(useServersStore());
 const rows = ref<DomainView[]>([]);
@@ -19,7 +19,7 @@ const loading = ref(false);
 const loaded = ref(false);
 const updatedAt = ref<number | null>(null);
 const query = ref("");
-const view = persisted("pulse-domains-view", ["cards", "table"] as const);
+const view = choice("domains-view", ["cards", "table"] as const);
 type Filter = "all" | "online" | "problem";
 const filter = ref<Filter>("all");
 

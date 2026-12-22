@@ -88,25 +88,30 @@ not connected yet shows the connect form first. Hidden from viewers.
 
 ## Security view
 
-Read-only findings (SSH exposed, HTTP-without-HTTPS, expired/weak TLS, public
-DB/Redis port, Docker exposure, unexpected listeners) with recommendations —
-**never auto-changes** anything.
+A radar with one slice per area (logins, open doors, containers, encryption, websites).
+Every problem is a dot: the closer to the middle, the more urgent. The score in the
+middle starts at 100, and a serious problem caps it.
 
-Findings are grouped into category sections. The severity pills are a
-**multi-select** filter — pick critical *and* high — and while a filter is on,
-only the sections holding a matching finding are shown; the rest are hidden
-rather than left as empty headers.
+Below it is one list, most urgent first. A finding opens with what it means, where it was
+seen, a fix to paste and a command that shows whether it worked. **I'm fine with this**
+moves it out of the list; it comes back when it shows up somewhere new.
 
-**Export** writes exactly what is on screen, grouped the same way:
+**Everything checked** lists each check and what it looked at. One that had nothing to look
+at says why, rather than counting as passed. Pulse **never changes** anything here.
 
-| Format | For |
-|--------|-----|
-| Markdown | a readable write-up to hand to someone |
-| CSV | one row per finding, for a spreadsheet |
-| JSON | full detail, for tooling |
+**Export** (Markdown, CSV, JSON) writes exactly what is on screen, filters included.
 
-Each export records the server, scan time, grade, the severity breakdown, and
-which filter was active — so a filtered report never looks like a full audit.
+## Cleanup view
+
+What looks unused, as bubbles sized by what each would give back, and as a list. An item
+opens with the evidence and commands to look at and remove it. **Keep** sets it aside.
+Pulse removes nothing itself.
+
+## Remembered on every device
+
+The last server, tabs, ranges, filters, theme, kept and accepted items, and the order and
+colours of the Stack containers belong to the account. SSH hosts and reduced motion stay on
+the device.
 
 ---
 

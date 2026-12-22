@@ -1,4 +1,8 @@
-// Appearance preferences, applied to <html> and kept in this browser only.
+import { getPref, onPref, setPref } from "@/lib/prefs";
+
+// Appearance, applied to <html>. The theme follows the account; this browser
+// keeps a copy so the page never flashes the wrong one. Reduced motion stays
+// with the device.
 
 export type ThemePref = "dark" | "light" | "system";
 
@@ -40,6 +44,19 @@ function applyTheme(pref: ThemePref) {
 export function setThemePref(pref: ThemePref) {
   write(THEME_KEY, pref);
   applyTheme(pref);
+  setPref("theme", pref);
+}
+
+/** After sign-in: the account's theme, or this browser's if it has none yet. */
+export function syncTheme() {
+  const mine = read(THEME_KEY);
+  if (getPref("theme") === undefined && mine) setPref("theme", mine);
+  else takeTheme(getPref("theme"));
+}
+function takeTheme(v: unknown) {
+  if ((v !== "dark" && v !== "light" && v !== "system") || v === themePref()) return;
+  write(THEME_KEY, v);
+  applyTheme(v);
 }
 
 export function reduceMotion(): boolean {
@@ -54,6 +71,7 @@ export function setReduceMotion(on: boolean) {
 export function initAppearance() {
   applyTheme(themePref());
   document.documentElement.classList.toggle("reduce-motion", reduceMotion());
+  onPref("theme", takeTheme);
   systemLight.addEventListener("change", () => {
     if (themePref() === "system") applyTheme("system");
   });

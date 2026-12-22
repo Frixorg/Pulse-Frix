@@ -1,6 +1,7 @@
 import { defineStore } from "pinia";
 import { api } from "@/api/client";
 import type { Server } from "@/api/types";
+import { getPref, setPref } from "@/lib/prefs";
 
 interface ServersState {
   list: Server[];
@@ -21,7 +22,9 @@ export const useServersStore = defineStore("servers", {
       try {
         const page = await api.servers();
         this.list = page.data;
-        if (!this.selectedId && this.list.length) this.selectedId = this.list[0].id;
+        // The server they last looked at, on whichever device that was.
+        const last = this.list.find((s) => s.id === getPref("server"));
+        if (!this.selectedId && this.list.length) this.selectedId = (last ?? this.list[0]).id;
       } catch (e) {
         this.error = e instanceof Error ? e.message : "failed to load servers";
       } finally {
@@ -30,6 +33,7 @@ export const useServersStore = defineStore("servers", {
     },
     select(id: string) {
       this.selectedId = id;
+      setPref("server", id);
     },
     replace(server: Server) {
       this.list = this.list.map((s) => (s.id === server.id ? server : s));

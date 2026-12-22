@@ -1,5 +1,7 @@
 import { defineStore } from "pinia";
 import { api, ApiError } from "@/api/client";
+import { closePrefs, openPrefs } from "@/lib/prefs";
+import { syncTheme } from "@/lib/theme";
 import type { SessionInfo, SetupStatus } from "@/api/types";
 
 interface AuthState {
@@ -12,6 +14,9 @@ interface AuthState {
   /** Deployment mode reported by the API ("local" | "cloud"). */
   mode: string;
 }
+
+// Tells accounts apart in the browser's copy of the preferences.
+const whoIs = (s: SessionInfo) => s.email || s.avatar_url || s.name || "me";
 
 export const useAuthStore = defineStore("auth", {
   state: (): AuthState => ({
@@ -30,7 +35,10 @@ export const useAuthStore = defineStore("auth", {
     async fetchSession() {
       this.loading = true;
       try {
-        this.session = await api.session();
+        const session = await api.session();
+        await openPrefs(whoIs(session));
+        syncTheme();
+        this.session = session;
       } catch {
         this.session = null;
       } finally {
@@ -53,7 +61,10 @@ export const useAuthStore = defineStore("auth", {
     },
     async login(email: string, password: string) {
       try {
-        this.session = await api.login(email, password);
+        const session = await api.login(email, password);
+        await openPrefs(whoIs(session));
+        syncTheme();
+        this.session = session;
         this.setupRequired = false;
         return true;
       } catch (e) {
@@ -63,7 +74,9 @@ export const useAuthStore = defineStore("auth", {
     },
     /** First-boot provisioning: creates the admin account and signs it in. */
     async completeSetup(email: string, password: string) {
-      this.session = await api.completeSetup(email, password);
+      const session = await api.completeSetup(email, password);
+      await openPrefs(whoIs(session));
+      this.session = session;
       this.setupRequired = false;
       this.setupChecked = true;
       this.checked = true;
@@ -71,6 +84,7 @@ export const useAuthStore = defineStore("auth", {
     async logout() {
       await api.logout().catch(() => undefined);
       this.session = null;
+      closePrefs();
     },
   },
 });

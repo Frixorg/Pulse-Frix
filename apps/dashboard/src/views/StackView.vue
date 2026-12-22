@@ -18,25 +18,33 @@ import RuntimeChip from "@/components/stack/RuntimeChip.vue";
 import SideDrawer from "@/components/SideDrawer.vue";
 import ResourceFacts from "@/components/ResourceFacts.vue";
 import CargoContainer from "@/components/services/CargoContainer.vue";
+import ColorTray from "@/components/services/ColorTray.vue";
 import UnitCard from "@/components/services/UnitCard.vue";
 import { bytes } from "@/lib/format";
 import { UNGROUPED, useGroups } from "@/lib/groups";
 import { listeningPorts } from "@/lib/ports";
+import { choice } from "@/lib/prefs";
 import { isRunning, needsAttention, num, ports, str, total } from "@/lib/resources";
+import { useSortable } from "@/lib/sortable";
+import { tintOf } from "@/lib/tint";
 
 const { selected } = storeToRefs(useServersStore());
 const rows = ref<Resource[]>([]);
 const inventory = ref<InventoryResponse | null>(null);
 const detectors = ref<DetectorResult[] | null>(null);
 
-// The tab lives in the address, so it can be linked to and survives a reload.
+// The last tab is remembered; one in the address wins, so it can be linked to.
 const VIEWS = ["containers", "host", "runtimes", "ports", "sources"] as const;
 type View = (typeof VIEWS)[number];
 const route = useRoute();
 const router = useRouter();
+const lastView = choice<View>("stack-view", VIEWS);
 const view = computed<View>({
-  get: () => VIEWS.find((v) => v === route.query.view) ?? "containers",
-  set: (v) => router.replace({ query: { ...route.query, view: v === "containers" ? undefined : v } }),
+  get: () => VIEWS.find((v) => v === route.query.view) ?? lastView.value,
+  set: (v) => {
+    lastView.value = v;
+    router.replace({ query: { ...route.query, view: v } });
+  },
 });
 const loading = ref(false);
 const error = ref("");
@@ -51,7 +59,23 @@ const manage = ref(false);
 const newGroup = ref("");
 
 const containers = computed(() => rows.value.filter((r) => r.type === "docker_container"));
-const { groups, keyOf, nameOf, add, setName, move, remove } = useGroups(containers);
+const { groups, keyOf, nameOf, add, setName, move, remove, reorder, paint, painted } = useGroups(containers);
+
+// Containers can be dragged into any order and painted.
+const yard = ref<HTMLElement | null>(null);
+const keys = computed(() => groups.value.map((g) => g.key));
+const { order, held, press, nudge, wasDrag } = useSortable(keys, yard, reorder);
+const laid = computed(() => order.value.flatMap((k) => groups.value.find((g) => g.key === k) ?? []));
+watch(held, (k) => k && (openKey.value = null));
+const tray = ref("");
+const trying = ref("");
+const tint = (g: { key: string; name: string }) => (tray.value === g.key && trying.value) || tintOf(g.name, g.key);
+function closeTray() {
+  tray.value = trying.value = "";
+}
+function toggle(key: string) {
+  if (!wasDrag()) openKey.value = openKey.value === key ? null : key;
+}
 
 const matches = (r: Resource) => {
   const q = query.value.trim().toLowerCase();
@@ -202,7 +226,7 @@ watch(() => selected.value?.id, () => {
         </div>
 
         <form v-if="manage" class="manage" @submit.prevent="submitGroup">
-          <p>Open a container to rename it or move its services. Changes are saved in this browser.</p>
+          <p>Open a container to rename it or move its services.</p>
           <input v-model="newGroup" class="input" placeholder="New group name" aria-label="New group name" />
           <button class="line" :disabled="!newGroup.trim()">Add group</button>
         </form>
@@ -213,9 +237,28 @@ watch(() => selected.value?.id, () => {
           <p v-if="!found.length" class="none">No containers match.</p>
         </div>
 
-        <div v-else class="yard">
-          <template v-for="g in groups" :key="g.key">
-            <CargoContainer :name="g.name" :items="g.items" :open="openKey === g.key" @toggle="openKey = openKey === g.key ? null : g.key" />
+        <div v-else ref="yard" class="yard" :class="{ sorting: held }">
+          <template v-for="g in laid" :key="g.key">
+            <div class="bay" :class="{ held: held === g.key, top: tray === g.key }" :data-sort="g.key" :style="{ '--tint': tint(g) }" @pointerdown="press(g.key, $event)" @dragstart.prevent>
+              <CargoContainer :name="g.name" :items="g.items" :open="openKey === g.key" :tint="tint(g)" @toggle="toggle(g.key)" />
+              <span class="kit" @pointerdown.stop>
+                <button type="button" class="paint" :class="{ on: tray === g.key }" title="Colour" :aria-label="`Colour of ${g.name}`" :aria-expanded="tray === g.key" @click="tray = tray === g.key ? '' : g.key"><i></i></button>
+                <button
+                  type="button"
+                  class="grip"
+                  title="Drag to move"
+                  :aria-label="`Move ${g.name}. Use the arrow keys.`"
+                  @pointerdown="press(g.key, $event, true)"
+                  @keydown.left.prevent="nudge(g.key, -1)"
+                  @keydown.up.prevent="nudge(g.key, -1)"
+                  @keydown.right.prevent="nudge(g.key, 1)"
+                  @keydown.down.prevent="nudge(g.key, 1)"
+                >
+                  <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4h.01M10 4h.01M6 8h.01M10 8h.01M6 12h.01M10 12h.01" /></svg>
+                </button>
+              </span>
+              <ColorTray v-if="tray === g.key" :color="tint(g)" :painted="painted(g.key)" :name="g.name" @pointerdown.stop @try="trying = $event" @pick="paint(g.key, $event); trying = ''" @close="closeTray" />
+            </div>
             <div v-if="open && openKey === g.key" class="unloaded">
               <div class="u-head">
                 <input v-if="manage" class="input" :value="g.name" aria-label="Group name" @change="setName(g.key, ($event.target as HTMLInputElement).value)" />
@@ -371,6 +414,91 @@ section {
   /* Dense lets the next containers fill the row beside an open one. */
   grid-auto-flow: row dense;
   gap: 16px;
+}
+.yard {
+  position: relative;
+}
+.sorting {
+  cursor: grabbing;
+  user-select: none;
+}
+.bay {
+  position: relative;
+  min-width: 0;
+}
+.bay.top {
+  z-index: 6;
+}
+.bay :deep(.cargo) {
+  transition: scale 0.28s cubic-bezier(0.22, 1, 0.36, 1), rotate 0.28s cubic-bezier(0.22, 1, 0.36, 1), filter 0.28s;
+}
+.bay.held {
+  z-index: 10;
+}
+/* Hoisted off the ground, like on a crane. */
+.held :deep(.cargo) {
+  scale: 1.035;
+  rotate: -1.2deg;
+  filter: drop-shadow(0 26px 26px rgb(0 0 0 / 0.38));
+}
+.sorting :deep(.cargo) {
+  pointer-events: none;
+}
+.kit {
+  position: absolute;
+  top: 13px;
+  right: 88px;
+  display: flex;
+}
+.kit button {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  color: var(--pulse-text-muted);
+  cursor: pointer;
+  transition: background 0.15s, opacity 0.2s;
+}
+.kit button:hover,
+.kit .on {
+  background: color-mix(in srgb, var(--tint) 22%, transparent);
+  color: var(--pulse-text);
+}
+.kit .grip {
+  cursor: grab;
+  touch-action: none;
+}
+.sorting .grip {
+  cursor: grabbing;
+}
+.grip svg {
+  width: 17px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.4;
+  stroke-linecap: round;
+}
+.paint i {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--tint);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--tint) 26%, transparent);
+}
+/* With a mouse the tools wait until they are wanted. */
+@media (hover: hover) {
+  .kit button {
+    opacity: 0;
+  }
+  .bay:hover .kit button,
+  .bay:focus-within .kit button,
+  .kit .on {
+    opacity: 1;
+  }
 }
 .ghost {
   height: 166px;

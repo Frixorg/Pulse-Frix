@@ -208,3 +208,13 @@ html.reduce-motion *::after {
   outline: 2px solid var(--pulse-accent);
   outline-offset: 2px;
 }
+
+/* Four colours for kinds of things, told apart with colour-blind eyes too. */
+.tone-1 { --tone: #3d85e8; }
+.tone-2 { --tone: #1fa974; }
+.tone-3 { --tone: #c08a1e; }
+.tone-4 { --tone: #8b74ea; }
+html.light .tone-1 { --tone: #2a78d6; }
+html.light .tone-2 { --tone: #1f9e6b; }
+html.light .tone-3 { --tone: #b87a00; }
+html.light .tone-4 { --tone: #7a5fe0; }

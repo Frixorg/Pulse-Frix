@@ -8,6 +8,7 @@ import PageHeader from "@/components/PageHeader.vue";
 import EmptyState from "@/components/EmptyState.vue";
 import HealthBadge from "@/components/status/HealthBadge.vue";
 import TelegramPanel from "@/components/alerts/TelegramPanel.vue";
+import CustomSelect from "@/components/CustomSelect.vue";
 import ToggleSwitch from "@/components/ToggleSwitch.vue";
 import { useAuthStore } from "@/stores/auth";
 import { timeAgo } from "@/lib/format";
@@ -29,6 +30,21 @@ const saving = ref(false);
 const formErr = ref("");
 const blank = () => ({ name: "", kind: "metric", metric: "cpu", op: ">", threshold: 80, container: "", forSeconds: 60, severity: "WARNING" });
 const f = ref(blank());
+const METRICS = [
+  { value: "cpu", label: "CPU %" },
+  { value: "memory", label: "Memory %" },
+  { value: "disk", label: "Disk %" },
+  { value: "load", label: "Load (1m)" },
+];
+const OPS = [
+  { value: ">", label: "is above" },
+  { value: "<", label: "is below" },
+];
+const SEVERITIES = [
+  { value: "INFO", label: "Info" },
+  { value: "WARNING", label: "Warning" },
+  { value: "CRITICAL", label: "Critical" },
+];
 
 const toasts = ref<AlertInstance[]>([]);
 const seen = new Set<string>();
@@ -220,23 +236,12 @@ watch(() => selected.value?.id, loadContainers);
         </div>
 
         <div v-if="f.kind === 'metric'" class="grid3">
-          <select v-model="f.metric" class="fld">
-            <option value="cpu">CPU %</option>
-            <option value="memory">Memory %</option>
-            <option value="disk">Disk %</option>
-            <option value="load">Load (1m)</option>
-          </select>
-          <select v-model="f.op" class="fld">
-            <option value=">">is above</option>
-            <option value="<">is below</option>
-          </select>
+          <CustomSelect v-model="f.metric" class="pick" min-width="0" label="What to watch" :options="METRICS" />
+          <CustomSelect v-model="f.op" class="pick" min-width="0" label="Compared how" :options="OPS" />
           <input v-model.number="f.threshold" type="number" class="fld" />
         </div>
         <div v-else class="grid1">
-          <select v-model="f.container" class="fld">
-            <option value="" disabled>Select a container…</option>
-            <option v-for="c in containers" :key="c" :value="c">{{ c }}</option>
-          </select>
+          <CustomSelect v-model="f.container" class="pick" min-width="0" label="Container" placeholder="Select a container…" :options="containers" />
         </div>
 
         <div class="grid2">
@@ -246,11 +251,7 @@ watch(() => selected.value?.id, loadContainers);
           </div>
           <div>
             <label class="lbl">Severity</label>
-            <select v-model="f.severity" class="fld">
-              <option value="INFO">Info</option>
-              <option value="WARNING">Warning</option>
-              <option value="CRITICAL">Critical</option>
-            </select>
+            <CustomSelect v-model="f.severity" class="pick" min-width="0" label="Severity" :options="SEVERITIES" />
           </div>
         </div>
 
@@ -421,6 +422,10 @@ watch(() => selected.value?.id, loadContainers);
   font-size: 14px;
   color: var(--pulse-text);
   font-family: var(--pulse-font-mono);
+}
+/* As tall as the text fields beside it. */
+.pick :deep(.cs-btn) {
+  min-height: 43px;
 }
 .fld:focus {
   outline: none;

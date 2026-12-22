@@ -220,11 +220,11 @@ async function logout() {
     z-index: 50;
     transform: translateX(-100%);
     transition: transform 0.25s ease;
-    box-shadow: 20px 0 60px rgba(0, 0, 0, 0.5);
     background: var(--pulse-solid);
   }
   .sidebar.open {
     transform: translateX(0);
+    box-shadow: 20px 0 60px rgba(0, 0, 0, 0.5);
   }
 }
 </style>

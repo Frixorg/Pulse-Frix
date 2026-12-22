@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { api, ApiError } from "@/api/client";
 import type { Severity, TelegramSettings, TelegramState } from "@/api/types";
 import { useAuthStore } from "@/stores/auth";
+import CustomSelect from "@/components/CustomSelect.vue";
 import ToggleSwitch from "@/components/ToggleSwitch.vue";
 import { timeAgo } from "@/lib/format";
 
@@ -102,6 +103,11 @@ function setTime(v: string) {
   const [h, m] = v.split(":").map(Number);
   if (Number.isFinite(h) && Number.isFinite(m)) set({ status_minute_utc: wrap(h * 60 + m + new Date().getTimezoneOffset()) });
 }
+// Every half hour, plus the saved time when it lies between two of them.
+const times = computed(() => {
+  const all = Array.from({ length: 48 }, (_, i) => `${String(i >> 1).padStart(2, "0")}:${i % 2 ? "30" : "00"}`);
+  return all.includes(localTime.value) ? all : [...all, localTime.value].sort();
+});
 const EVERY = [
   [0, "Off"],
   [1, "Every hour"],
@@ -209,26 +215,22 @@ onBeforeUnmount(() => {
             <ToggleSwitch :model-value="s.notify_recovery" label="Send recovery messages" :disabled="!s.alerts_enabled" @update:model-value="(v) => set({ notify_recovery: v })" />
           </div>
           <div class="row" :class="{ dim: !s.alerts_enabled }">
-            <label for="tg-level"><b>Which alerts</b></label>
-            <select id="tg-level" class="input" :value="s.min_severity" :disabled="!s.alerts_enabled" @change="set({ min_severity: ($event.target as HTMLSelectElement).value as Severity })">
-              <option v-for="[v, l] in LEVELS" :key="v" :value="v">{{ l }}</option>
-            </select>
+            <div><b>Which alerts</b></div>
+            <CustomSelect :model-value="s.min_severity" label="Which alerts" min-width="190px" :options="LEVELS.map(([value, label]) => ({ value, label }))" :disabled="!s.alerts_enabled" @update:model-value="(v) => set({ min_severity: v as Severity })" />
           </div>
           <div class="row">
-            <label for="tg-every"><b>Status report</b></label>
-            <select id="tg-every" class="input" :value="s.status_every_hours" @change="set({ status_every_hours: Number(($event.target as HTMLSelectElement).value) })">
-              <option v-for="[v, l] in EVERY" :key="v" :value="v">{{ l }}</option>
-            </select>
+            <div><b>Status report</b></div>
+            <CustomSelect :model-value="String(s.status_every_hours)" label="Status report" min-width="190px" :options="EVERY.map(([value, label]) => ({ value: String(value), label }))" @update:model-value="(v) => set({ status_every_hours: Number(v) })" />
           </div>
           <div v-if="s.status_every_hours > 1" class="row">
-            <label for="tg-at"><b>{{ s.status_every_hours === 24 ? "Send at" : "Starting from" }}</b><span>Your local time</span></label>
-            <input id="tg-at" class="input" type="time" :value="localTime" @change="setTime(($event.target as HTMLInputElement).value)" />
+            <div><b>{{ s.status_every_hours === 24 ? "Send at" : "Starting from" }}</b><span>Your local time</span></div>
+            <CustomSelect :model-value="localTime" label="Time of day" min-width="190px" :options="times" @update:model-value="setTime" />
           </div>
         </fieldset>
 
         <div class="phone" aria-hidden="true">
-          <div class="bubble" :class="{ off: !s.alerts_enabled }"><b>🟠 WARNING · High CPU</b>What happened, on which server, and when<small>Example alert</small></div>
-          <div class="bubble" :class="{ off: !s.alerts_enabled || !s.notify_recovery }"><b>🟢 RESOLVED · High CPU</b>How long it lasted<small>Example recovery</small></div>
+          <div class="bubble" :class="{ off: !s.alerts_enabled }"><b>🟠 High CPU</b>Warning on your server, what happened and since when<small>Example alert</small></div>
+          <div class="bubble" :class="{ off: !s.alerts_enabled || !s.notify_recovery }"><b>🟢 High CPU</b>Back to normal, and how long it lasted<small>Example recovery</small></div>
           <div class="bubble" :class="{ off: !s.status_every_hours }"><b>📊 Server status</b>CPU, RAM, disk, containers and firing alerts for each server<small>Example report</small></div>
         </div>
       </div>
@@ -513,10 +515,6 @@ fieldset {
   display: block;
   font-size: 12px;
   color: var(--pulse-text-muted);
-}
-.row .input {
-  width: 172px;
-  flex-shrink: 0;
 }
 .phone {
   align-self: center;

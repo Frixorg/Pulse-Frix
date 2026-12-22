@@ -1,1215 +1,794 @@
 <script setup lang="ts">
-import { ref, watch, computed, onMounted, onUnmounted, nextTick } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { storeToRefs } from "pinia";
 import { useServersStore } from "@/stores/servers";
 import { api } from "@/api/client";
-import type {
-  SecurityAudit,
-  SecurityCategory,
-  SecurityCheck,
-  SecurityFinding,
-  ScanState,
-  FindingSeverity,
-} from "@/api/types";
+import type { ScanState, SecurityAudit, SecurityFinding } from "@/api/types";
 import { serverName } from "@/lib/servers";
+import { pref } from "@/lib/prefs";
 import PageHeader from "@/components/PageHeader.vue";
 import EmptyState from "@/components/EmptyState.vue";
+import SideDrawer from "@/components/SideDrawer.vue";
+import CommandBlock from "@/components/CommandBlock.vue";
+import RiskRadar from "@/components/security/RiskRadar.vue";
+import { LEVELS, levelOf, markOf, scoreOf } from "@/components/security/levels";
 
-const servers = useServersStore();
-const { selected } = storeToRefs(servers);
+const { selected } = storeToRefs(useServersStore());
 
 const audit = ref<SecurityAudit | null>(null);
-const loading = ref(false);
-
-// Persistent, merged view of checks + findings across full and per-category runs.
-const checkMap = ref<Record<string, SecurityCheck>>({});
-const findings = ref<SecurityFinding[]>([]);
-
-// Live scan state.
 const scan = ref<ScanState | null>(null);
-const scanning = ref(false);
-const runningCat = ref<string | null>(null); // category id of an in-flight per-category run
-let pollTimer: number | null = null;
+const loaded = ref(false);
+const starting = ref(false);
+const trouble = ref("");
+const area = ref("");
+const level = ref("");
+const open = ref("");
+const step = ref<"fix" | "about">("fix");
+let timer: number | undefined;
 
-const SEVERITIES: FindingSeverity[] = ["CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO"];
-
-function stopPolling() {
-  if (pollTimer !== null) {
-    window.clearInterval(pollTimer);
-    pollTimer = null;
-  }
-}
-
-function applyScan(s: ScanState) {
-  const map = { ...checkMap.value };
-  const ran = new Set<string>();
-  for (const c of s.checks) {
-    map[c.id] = c;
-    ran.add(c.id);
-  }
-  checkMap.value = map;
-  findings.value = [...findings.value.filter((f) => !ran.has(f.check_id)), ...s.findings];
-}
+const running = computed(() => scan.value?.status === "queued" || scan.value?.status === "running");
+const busy = computed(() => starting.value || running.value);
 
 async function load() {
-  stopPolling();
-  scanning.value = false;
-  scan.value = null;
-  runningCat.value = null;
-  findings.value = [];
-  checkMap.value = {};
-  clearFilters();
-  if (!selected.value) return;
-  loading.value = true;
+  clearTimeout(timer);
+  const id = selected.value?.id;
+  audit.value = scan.value = null;
+  loaded.value = starting.value = false;
+  open.value = area.value = level.value = trouble.value = "";
+  if (!id) return;
   try {
-    const a = await api.security(selected.value.id);
+    const a = await api.security(id);
+    if (id !== selected.value?.id) return;
     audit.value = a;
-    // Seed catalogue statuses, then overlay the latest scan.
-    const seed: Record<string, SecurityCheck> = {};
-    for (const c of a.checks) seed[c.id] = c;
-    checkMap.value = seed;
-    if (a.latest) {
-      scan.value = a.latest;
-      applyScan(a.latest);
-    }
+    scan.value = a.latest ?? null;
+    if (running.value) follow(id, scan.value!.id);
   } catch {
-    audit.value = null;
+    // Nothing to show yet; the empty state says so.
   } finally {
-    loading.value = false;
+    if (id === selected.value?.id) loaded.value = true;
   }
 }
 onMounted(load);
-watch(selected, load);
-onUnmounted(() => {
-  stopPolling();
-  document.removeEventListener("click", closeExport);
-});
+watch(() => selected.value?.id, load);
 
-async function runScan(mode: "full" | "active" | "passive", categories?: string[]) {
-  if (!selected.value || scanning.value) return;
-  const sid = selected.value.id;
-  scanning.value = true;
-  runningCat.value = categories && categories.length === 1 ? categories[0] : null;
-  logsOpen.value = true;
+async function start() {
+  const id = selected.value?.id;
+  if (!id || busy.value) return;
+  starting.value = true;
+  open.value = trouble.value = "";
   try {
-    const { scan_id } = await api.startSecurityScan(sid, { mode, categories });
-    stopPolling();
-    pollTimer = window.setInterval(async () => {
-      try {
-        const s = await api.securityScan(sid, scan_id);
-        scan.value = s;
-        applyScan(s);
-        if (s.status === "done" || s.status === "error") {
-          stopPolling();
-          scanning.value = false;
-          runningCat.value = null;
-        }
-      } catch {
-        stopPolling();
-        scanning.value = false;
-        runningCat.value = null;
-      }
-    }, 700);
+    const { scan_id } = await api.startSecurityScan(id, { mode: "full" });
+    if (id === selected.value?.id) await follow(id, scan_id);
   } catch {
-    scanning.value = false;
-    runningCat.value = null;
+    if (id === selected.value?.id) trouble.value = "The check could not start. Try again in a moment.";
+  } finally {
+    starting.value = false;
   }
 }
-
-// --- derived data ---
-const categories = computed<SecurityCategory[]>(() => audit.value?.categories ?? []);
-const allChecks = computed(() => Object.values(checkMap.value));
-
-function checksOf(catId: string): SecurityCheck[] {
-  return allChecks.value.filter((c) => c.category === catId);
-}
-function findingsOf(catId: string): SecurityFinding[] {
-  return findings.value.filter((f) => f.category === catId);
-}
-
-const counts = computed(() => {
-  const c: Record<FindingSeverity, number> = { CRITICAL: 0, HIGH: 0, MEDIUM: 0, LOW: 0, INFO: 0 };
-  for (const f of findings.value) c[f.severity]++;
-  return c;
-});
-const totalFindings = computed(() => findings.value.length);
-
-// A simple, honest risk grade from the worst-severity findings present.
-const grade = computed(() => {
-  const c = counts.value;
-  if (c.CRITICAL > 0) return { letter: "F", label: "Critical exposure", cls: "g-f" };
-  if (c.HIGH > 0) return { letter: "D", label: "High risk", cls: "g-d" };
-  if (c.MEDIUM > 2) return { letter: "C", label: "Needs attention", cls: "g-c" };
-  if (c.MEDIUM > 0) return { letter: "B", label: "Minor issues", cls: "g-b" };
-  if (c.LOW + c.INFO > 0) return { letter: "A", label: "Well hardened", cls: "g-a" };
-  return { letter: "A+", label: "No issues found", cls: "g-a" };
-});
-
-// --- filters ---
-// Severities are a multi-select: an auditor usually wants "critical and high",
-// not one band at a time. An empty selection means no filter at all.
-const sevFilter = ref<Set<FindingSeverity>>(new Set());
-const catFilter = ref<string | null>(null);
-
-const filtering = computed(() => sevFilter.value.size > 0 || catFilter.value !== null);
-const selectedSeverities = computed(() => SEVERITIES.filter((s) => sevFilter.value.has(s)));
-
-function toggleSev(s: FindingSeverity) {
-  const next = new Set(sevFilter.value);
-  if (next.has(s)) next.delete(s);
-  else next.add(s);
-  sevFilter.value = next;
-}
-function clearFilters() {
-  sevFilter.value = new Set();
-  catFilter.value = null;
-}
-function matchesSeverity(f: SecurityFinding): boolean {
-  return sevFilter.value.size === 0 || sevFilter.value.has(f.severity);
-}
-function catName(id: string): string {
-  return categories.value.find((c) => c.id === id)?.name ?? id;
-}
-
-// While a filter is on, a section with nothing matching is noise — hide it
-// rather than show a category header over an empty list.
-const visibleCategories = computed(() =>
-  categories.value.filter((cat) => {
-    if (catFilter.value && cat.id !== catFilter.value) return false;
-    if (sevFilter.value.size > 0) return shownFindings(cat.id).length > 0;
-    return true;
-  }),
-);
-
-function shownFindings(catId: string): SecurityFinding[] {
-  return findingsOf(catId).filter(matchesSeverity);
-}
-
-const shownCount = computed(() =>
-  visibleCategories.value.reduce((n, cat) => n + shownFindings(cat.id).length, 0),
-);
-
-function catWorst(catId: string): FindingSeverity | null {
-  const fs = findingsOf(catId);
-  for (const s of SEVERITIES) if (fs.some((f) => f.severity === s)) return s;
-  return null;
-}
-function catSummary(catId: string) {
-  const checks = checksOf(catId);
-  const issues = checks.filter((c) => c.status === "issues").length;
-  const passed = checks.filter((c) => c.status === "pass").length;
-  const skipped = checks.filter((c) => c.status === "skipped").length;
-  return { total: checks.length, issues, passed, skipped, findings: findingsOf(catId).length };
-}
-
-// --- export ---
-// Exports whatever is on screen: with no filter that is the whole audit, with
-// one it is exactly the subset being looked at. Grouping mirrors the page, so a
-// report handed to someone else reads the same way.
-const exportOpen = ref(false);
-
-interface ExportGroup {
-  id: string;
-  name: string;
-  description: string;
-  findings: SecurityFinding[];
-}
-
-const exportGroups = computed<ExportGroup[]>(() =>
-  visibleCategories.value
-    .map((cat) => ({
-      id: cat.id,
-      name: cat.name,
-      description: cat.description,
-      findings: shownFindings(cat.id),
-    }))
-    .filter((g) => g.findings.length > 0),
-);
-
-function exportBaseName(ext: string) {
-  const host = serverName(selected.value).replace(/[^a-zA-Z0-9._-]/g, "-");
-  const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
-  return `pulse-security-${host}-${stamp}.${ext}`;
-}
-
-function download(filename: string, mime: string, body: string) {
-  const blob = new Blob([body], { type: `${mime};charset=utf-8` });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  a.click();
-  URL.revokeObjectURL(url);
-  exportOpen.value = false;
-}
-
-function exportMeta() {
-  return {
-    server: selected.value ? serverName(selected.value) : "",
-    exported_at: new Date().toISOString(),
-    scan_finished_at: scan.value?.finished_at || scan.value?.started_at || null,
-    scan_mode: scan.value?.mode ?? null,
-    grade: grade.value.letter,
-    filter: {
-      severities: selectedSeverities.value,
-      category: catFilter.value,
-    },
-    totals: {
-      exported: shownCount.value,
-      all_findings: totalFindings.value,
-      by_severity: counts.value,
-    },
-  };
-}
-
-function exportJSON() {
-  download(
-    exportBaseName("json"),
-    "application/json",
-    JSON.stringify({ ...exportMeta(), categories: exportGroups.value }, null, 2),
-  );
-}
-
-function csvCell(v: unknown): string {
-  const text = v === undefined || v === null ? "" : String(v);
-  return `"${text.replace(/"/g, '""')}"`;
-}
-
-function exportCSV() {
-  const header = [
-    "category", "severity", "cvss", "title", "resource",
-    "owasp", "cwe", "detail", "evidence", "recommendation", "references",
-  ];
-  const rows = [header.map(csvCell).join(",")];
-  for (const g of exportGroups.value) {
-    for (const f of g.findings) {
-      rows.push([
-        g.name, f.severity, f.cvss ?? "", f.title, f.resource ?? "",
-        f.owasp ?? "", f.cwe ?? "", f.detail, f.evidence ?? "",
-        f.recommendation, (f.references ?? []).join(" "),
-      ].map(csvCell).join(","));
+async function follow(id: string, scanId: string, misses = 0) {
+  try {
+    const got = await api.securityScan(id, scanId);
+    if (id !== selected.value?.id) return;
+    scan.value = got;
+    misses = 0;
+  } catch {
+    if (id !== selected.value?.id) return;
+    if (++misses > 4) {
+      trouble.value = "Lost track of the check. Reload the page to see how it ended.";
+      scan.value = null;
+      return;
     }
   }
-  // A BOM so Excel opens UTF-8 correctly instead of mangling the em dashes.
-  download(exportBaseName("csv"), "text/csv", "\uFEFF" + rows.join("\r\n"));
+  if (running.value || misses) timer = window.setTimeout(() => follow(id, scanId, misses), 600);
 }
+onBeforeUnmount(() => clearTimeout(timer));
 
-function exportMarkdown() {
-  const m = exportMeta();
-  const out: string[] = [];
-  out.push(`# Security report — ${m.server}`, "");
-  out.push(`- Exported: ${new Date(m.exported_at).toLocaleString()}`);
-  if (m.scan_finished_at) out.push(`- Last scan: ${new Date(m.scan_finished_at).toLocaleString()}`);
-  out.push(`- Grade: **${m.grade}** (${grade.value.label})`);
-  out.push(
-    `- Findings: **${m.totals.exported}**` +
-      (m.totals.exported === m.totals.all_findings ? "" : ` of ${m.totals.all_findings} (filtered)`),
-  );
-  if (selectedSeverities.value.length) out.push(`- Severity filter: ${selectedSeverities.value.join(", ")}`);
-  out.push("", "| Severity | Count |", "| --- | --- |");
-  for (const sev of SEVERITIES) out.push(`| ${sev} | ${counts.value[sev]} |`);
-  out.push("");
-
-  if (!exportGroups.value.length) {
-    out.push("No findings matched.", "");
-  }
-  for (const g of exportGroups.value) {
-    out.push(`## ${g.name} (${g.findings.length})`, "");
-    if (g.description) out.push(`_${g.description}_`, "");
-    for (const f of g.findings) {
-      out.push(`### ${f.severity} — ${f.title}`, "");
-      const facts: string[] = [];
-      if (f.resource) facts.push(`**Resource:** ${f.resource}`);
-      if (f.cvss) facts.push(`**CVSS:** ${f.cvss.toFixed(1)}`);
-      if (f.owasp) facts.push(`**OWASP:** ${f.owasp}`);
-      if (f.cwe) facts.push(`**CWE:** ${f.cwe}`);
-      if (facts.length) out.push(facts.join(" · "), "");
-      out.push(f.detail, "");
-      if (f.evidence) out.push("```", f.evidence, "```", "");
-      out.push(`**Remediation.** ${f.recommendation}`, "");
-      if (f.references?.length) {
-        out.push(...f.references.map((r) => `- ${r}`), "");
-      }
-    }
-  }
-  out.push("---", "", "Generated by PulseFrix. Findings are read-only observations; nothing was changed.", "");
-  download(exportBaseName("md"), "text/markdown", out.join("\n"));
+// Things the operator looked at and is fine with, remembered per server.
+const accepted = pref<string[]>(() => `security-ok:${selected.value?.id}`, [], Array.isArray);
+function accept(f: SecurityFinding, on: boolean) {
+  const m = markOf(f);
+  accepted.value = on ? [...accepted.value, m] : accepted.value.filter((x) => x !== m);
+  open.value = "";
 }
+const isOk = (f: SecurityFinding) => accepted.value.includes(markOf(f));
 
-function closeExport(e: MouseEvent) {
-  if (!(e.target as HTMLElement).closest(".export")) exportOpen.value = false;
-}
-watch(exportOpen, (open) => {
-  if (open) document.addEventListener("click", closeExport);
-  else document.removeEventListener("click", closeExport);
+const RANK = new Map(LEVELS.map((l, i) => [l.id, i]));
+const all = computed(() => [...(scan.value?.findings ?? [])].sort((a, b) => RANK.get(a.severity)! - RANK.get(b.severity)!));
+const todo = computed(() => all.value.filter((f) => !isOk(f)));
+const fine = computed(() => all.value.filter(isOk));
+const shown = computed(() => todo.value.filter((f) => (!area.value || f.category === area.value) && (!level.value || f.severity === level.value)));
+const levels = computed(() => LEVELS.map((l) => ({ ...l, n: todo.value.filter((f) => f.severity === l.id).length })).filter((l) => l.n));
+const score = computed(() => scoreOf(todo.value));
+const detail = computed(() => all.value.find((f) => f.id === open.value));
+watch(open, () => (step.value = "fix"));
+
+const areas = computed(() => audit.value?.categories ?? []);
+const areaName = (id: string) => areas.value.find((a) => a.id === id)?.name ?? id;
+// A scan of this server alone leaves the site checks out: show those as not run.
+const checks = computed(() => (audit.value?.checks ?? []).map((c) => scan.value?.checks.find((x) => x.id === c.id) ?? c));
+const looked = computed(() => checks.value.filter((c) => c.status === "pass" || c.status === "issues").length);
+const partial = computed(() => scan.value?.mode === "passive" && !busy.value);
+
+const headline = computed(() => {
+  if (busy.value) return scan.value?.current && running.value ? scan.value.current : "Starting";
+  const now = todo.value.filter((f) => f.severity === "CRITICAL").length;
+  const serious = todo.value.filter((f) => f.severity === "HIGH").length;
+  if (now) return now === 1 ? "One thing to fix now" : `${now} things to fix now`;
+  if (serious) return serious === 1 ? "One serious problem" : `${serious} serious problems`;
+  if (todo.value.some((f) => f.severity === "MEDIUM")) return "A few things worth fixing";
+  if (!looked.value) return "Not checked yet";
+  return todo.value.length ? "In good shape" : "Nothing to fix";
+});
+const when = computed(() => {
+  const t = scan.value?.finished_at;
+  return t ? new Date(t).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "";
 });
 
-// --- expand/collapse findings ---
-const expanded = ref<Set<string>>(new Set());
-function toggle(id: string) {
-  const s = new Set(expanded.value);
-  s.has(id) ? s.delete(id) : s.add(id);
-  expanded.value = s;
-}
+const STATUS = { pass: "Fine", issues: "Needs a look", skipped: "Not checked", error: "Did not finish", not_run: "Not checked" } as const;
 
-// --- log console ---
-const logsOpen = ref(false);
 const logBox = ref<HTMLElement | null>(null);
 watch(
   () => scan.value?.logs.length,
-  async () => {
-    if (!logsOpen.value) return;
-    await nextTick();
-    if (logBox.value) logBox.value.scrollTop = logBox.value.scrollHeight;
-  },
+  () => nextTick(() => logBox.value && (logBox.value.scrollTop = logBox.value.scrollHeight)),
 );
+const clock = (t: string) => new Date(t).toLocaleTimeString([], { hour12: false });
+const host = (url: string) => new URL(url).hostname.replace(/^www\./, "");
 
-function sevCls(s: FindingSeverity) {
-  return `sev-${s.toLowerCase()}`;
+// --- export: exactly what is on screen, so a filtered page gives a filtered report
+const exporting = ref(false);
+function away(e: MouseEvent | KeyboardEvent) {
+  if (e instanceof KeyboardEvent ? e.key === "Escape" : !(e.target as HTMLElement).closest(".export")) exporting.value = false;
 }
-function fmtTime(t?: string) {
-  return t ? new Date(t).toLocaleTimeString() : "";
+watch(exporting, (on) => {
+  const act = on ? "addEventListener" : "removeEventListener";
+  document[act]("click", away as EventListener);
+  document[act]("keydown", away as EventListener);
+});
+onBeforeUnmount(() => (exporting.value = false));
+
+function save(ext: string, mime: string, body: string) {
+  const name = serverName(selected.value).replace(/[^a-zA-Z0-9._-]/g, "-");
+  const url = URL.createObjectURL(new Blob([body], { type: `${mime};charset=utf-8` }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `pulse-security-${name}-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.${ext}`;
+  a.click();
+  URL.revokeObjectURL(url);
+  exporting.value = false;
 }
-function fmtClock(t: string) {
-  const d = new Date(t);
-  return d.toLocaleTimeString([], { hour12: false }) + "." + String(d.getMilliseconds()).padStart(3, "0");
+function exportJSON() {
+  save("json", "application/json", JSON.stringify({
+    server: serverName(selected.value),
+    checked_at: scan.value?.finished_at ?? null,
+    score: score.value,
+    filter: { area: area.value || null, severity: level.value || null },
+    findings: shown.value,
+    accepted: fine.value,
+    checks: checks.value,
+  }, null, 2));
 }
-function kindLabel(k: string) {
-  return k === "active" ? "active probe" : "passive";
+function exportCSV() {
+  // A leading =, +, - or @ would run as a formula in a spreadsheet.
+  const cell = (v: unknown) => `"${String(v ?? "").replace(/^[=+\-@]/, "'$&").replace(/"/g, '""')}"`;
+  const rows = shown.value.map((f) => [
+    areaName(f.category), f.severity, f.title, (f.affected ?? []).join("\n"), f.detail, f.evidence, f.recommendation,
+    f.fix && `${f.fix.where}\n${f.fix.code}`, f.owasp, f.cwe, (f.references ?? []).join(" "),
+  ]);
+  const head = ["area", "severity", "title", "affected", "detail", "evidence", "recommendation", "fix", "owasp", "cwe", "references"];
+  save("csv", "text/csv", "\uFEFF" + [head, ...rows].map((r) => r.map(cell).join(",")).join("\r\n"));
 }
-function refHost(url: string): string {
-  try {
-    return new URL(url).hostname;
-  } catch {
-    return url;
+function exportMarkdown() {
+  const out = [`# Security of ${serverName(selected.value)}`, "", `Score ${score.value} of 100. ${looked.value} of ${checks.value.length} checks done${when.value ? `, ${when.value}` : ""}.`, ""];
+  if (area.value || level.value) out.push(`Showing ${shown.value.length} of ${todo.value.length} findings.`, "");
+  for (const f of shown.value) {
+    out.push(`## ${levelOf(f).label}: ${f.title}`, "", ...(f.affected ?? []).map((a) => `- ${a}`), "", f.detail, "", `**What to do.** ${f.recommendation}`, "");
+    if (f.fix) out.push(`${f.fix.where}:`, "", "```", f.fix.code, "```", "");
+    if (f.references?.length) out.push(...f.references.map((r) => `- ${r}`), "");
   }
+  save("md", "text/markdown", out.join("\n"));
 }
 </script>
 
 <template>
   <div>
-    <PageHeader
-      title="Security"
-      subtitle="Non-destructive checks and safe, read-only probes."
-    >
+    <PageHeader title="Security" subtitle="How your server looks from the outside, and from within.">
       <template #actions>
-        <div class="actions">
-          <button class="run primary" :disabled="scanning || !selected" @click="runScan('full')">
-            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" :class="{ spin: scanning && !runningCat }">
-              <path d="M21 12a9 9 0 1 1-2.6-6.4M21 3v6h-6" />
-            </svg>
-            {{ scanning && !runningCat ? "Scanning…" : "Run full scan" }}
-          </button>
-          <button class="run ghost" :disabled="scanning || !selected" @click="runScan('passive')" title="Re-run only the passive (no-network) checks">
-            Passive re-check
-          </button>
-
-          <!-- Exports exactly what is on screen, filter and all. -->
-          <div class="export">
-            <button
-              class="run ghost"
-              :disabled="!shownCount"
-              :title="shownCount ? `Export ${shownCount} finding(s), grouped by category` : 'Nothing to export yet'"
-              @click.stop="exportOpen = !exportOpen"
-            >
-              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3" />
-              </svg>
-              Export<template v-if="shownCount"> ({{ shownCount }})</template>
-            </button>
-            <div v-if="exportOpen" class="export-menu">
-              <button class="export-item" @click="exportMarkdown">
-                <span class="ei-name">Markdown report</span>
-                <span class="ei-hint">readable write-up, grouped by category</span>
-              </button>
-              <button class="export-item" @click="exportCSV">
-                <span class="ei-name">CSV</span>
-                <span class="ei-hint">one row per finding, for a spreadsheet</span>
-              </button>
-              <button class="export-item" @click="exportJSON">
-                <span class="ei-name">JSON</span>
-                <span class="ei-hint">full detail, for tooling</span>
-              </button>
-              <p class="export-note">
-                {{ filtering ? `Exports the ${shownCount} finding(s) matching the current filter.` : "Exports all findings." }}
-              </p>
-            </div>
+        <div v-if="all.length" class="export">
+          <button type="button" class="quiet" aria-haspopup="menu" :aria-expanded="exporting" @click="exporting = !exporting">Export</button>
+          <div v-if="exporting" class="menu" role="menu">
+            <button type="button" role="menuitem" @click="exportMarkdown">Report <span>.md</span></button>
+            <button type="button" role="menuitem" @click="exportCSV">Spreadsheet <span>.csv</span></button>
+            <button type="button" role="menuitem" @click="exportJSON">Data <span>.json</span></button>
           </div>
         </div>
       </template>
     </PageHeader>
+    <EmptyState v-if="loaded && !audit" title="Nothing to show yet" message="This fills in after the first scan of the server." />
 
-    <EmptyState v-if="!selected" title="No server selected" />
-    <template v-else>
-      <!-- Live scan progress + log console -->
-      <div v-if="scanning || scan" class="progress-card" :class="{ live: scanning }">
-        <div class="pc-head">
-          <div class="pc-left">
-            <span class="pc-dot" :class="{ pulse: scanning }"></span>
-            <span class="pc-status">
-              <template v-if="scanning">Scanning · {{ scan?.current || "starting…" }}</template>
-              <template v-else-if="scan?.status === 'error'">Scan failed</template>
-              <template v-else>Last scan complete</template>
-            </span>
-            <span v-if="scan" class="pc-meta">
-              {{ scan.completed }}/{{ scan.total }} checks
-              <template v-if="scan.mode"> · {{ scan.mode }}</template>
-              <template v-if="scan.targets && scan.targets.length"> · {{ scan.targets.length }} target(s)</template>
-            </span>
+    <template v-else-if="audit">
+      <section class="stage">
+        <RiskRadar :areas="areas" :findings="todo" :score="score" :scanning="busy" :area="area" @open="open = $event" @area="area = area === $event ? '' : $event" />
+        <div class="lead">
+          <h2 aria-live="polite">{{ headline }}</h2>
+          <div v-if="busy" class="progress" role="progressbar" aria-label="Check progress" :aria-valuenow="Math.round((scan?.progress ?? 0) * 100)" aria-valuemin="0" aria-valuemax="100">
+            <i :style="{ transform: `scaleX(${running ? scan?.progress : 0})` }"></i>
           </div>
-          <button class="pc-toggle" @click="logsOpen = !logsOpen">
-            {{ logsOpen ? "Hide log" : "Show log" }}
-          </button>
-        </div>
-        <div class="bar-track">
-          <div class="bar-fill" :style="{ width: `${Math.round((scan?.progress ?? 0) * 100)}%` }"></div>
-        </div>
-        <div v-if="logsOpen" ref="logBox" class="console">
-          <div v-for="(l, i) in scan?.logs ?? []" :key="i" class="log" :class="`lvl-${l.level}`">
-            <span class="log-t">{{ fmtClock(l.t) }}</span>
-            <span class="log-lvl">{{ l.level }}</span>
-            <span v-if="l.check" class="log-chk">{{ l.check }}</span>
-            <span class="log-msg">{{ l.msg }}</span>
-          </div>
-          <div v-if="!(scan?.logs?.length)" class="log lvl-info"><span class="log-msg">Waiting for output…</span></div>
-        </div>
-      </div>
-
-      <!-- Summary -->
-      <div v-if="scan" class="summary">
-        <div class="grade" :class="grade.cls">
-          <span class="grade-letter">{{ grade.letter }}</span>
-          <span class="grade-label">{{ grade.label }}</span>
-        </div>
-        <div class="sev-pills">
-          <button
-            v-for="s in SEVERITIES"
-            :key="s"
-            class="sev-pill"
-            :class="[sevCls(s), { active: sevFilter.has(s), muted: counts[s] === 0 }]"
-            :aria-pressed="sevFilter.has(s)"
-            :title="sevFilter.has(s) ? `Stop filtering by ${s.toLowerCase()}` : `Add ${s.toLowerCase()} to the filter`"
-            @click="toggleSev(s)"
-          >
-            <span class="sp-n">{{ counts[s] }}</span>
-            <span class="sp-l">{{ s.toLowerCase() }}</span>
-          </button>
-          <span class="ran">{{ totalFindings }} findings · last run {{ fmtTime(scan.finished_at || scan.started_at) }}</span>
-        </div>
-      </div>
-
-      <div v-if="filtering" class="filter-note">
-        Showing
-        <b>{{ shownCount }}</b> of {{ totalFindings }} findings
-        <template v-if="selectedSeverities.length">
-          ·
-          <template v-for="(sv, i) in selectedSeverities" :key="sv"
-            ><b class="fn-sev" :class="sevCls(sv)">{{ sv.toLowerCase() }}</b
-            ><span v-if="i < selectedSeverities.length - 1" class="fn-sep">,&nbsp;</span
-          ></template>
-        </template>
-        <template v-if="catFilter"> · <b>{{ catName(catFilter) }}</b></template>
-        · <button class="clear" @click="clearFilters">clear</button>
-      </div>
-
-      <div v-if="filtering && !shownCount" class="no-match">
-        Nothing matches this filter.
-        <button class="clear" @click="clearFilters">Show everything</button>
-      </div>
-
-      <!-- Category sections -->
-      <div class="cats">
-        <section v-for="cat in visibleCategories" :key="cat.id" class="cat" :class="catWorst(cat.id) ? sevCls(catWorst(cat.id)!) : 'clean'">
-          <header class="cat-head">
-            <div class="cat-title-wrap">
-              <span class="cat-bar"></span>
-              <div>
-                <h3 class="cat-title">
-                  {{ cat.name }}
-                  <span v-if="catSummary(cat.id).findings" class="cat-count">{{ catSummary(cat.id).findings }}</span>
-                  <span v-else class="cat-ok">clear</span>
-                </h3>
-                <p class="cat-desc">{{ cat.description }}</p>
-              </div>
-            </div>
-            <button class="cat-run" :disabled="scanning" :title="`Run ${cat.name} checks`" @click="runScan('full', [cat.id])">
-              <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" :class="{ spin: runningCat === cat.id }">
-                <path d="M21 12a9 9 0 1 1-2.6-6.4M21 3v6h-6" />
-              </svg>
-              {{ runningCat === cat.id ? "Running" : "Run" }}
+          <p v-else-if="partial">So far only the server itself was checked, not your websites.</p>
+          <p v-else>{{ looked }} of {{ checks.length }} checks done<template v-if="when">, {{ when }}</template></p>
+          <p v-if="trouble" class="trouble" role="alert">{{ trouble }}</p>
+          <button type="button" class="go" :disabled="busy" @click="start">{{ busy ? "Checking…" : partial ? "Check everything" : "Check again" }}</button>
+          <div v-if="levels.length" class="levels" role="group" aria-label="Show only">
+            <button v-for="l in levels" :key="l.id" type="button" :class="{ on: level === l.id }" :style="{ '--tone': l.tone }" :aria-pressed="level === l.id" @click="level = level === l.id ? '' : l.id">
+              <i :style="{ width: `${l.r * 1.6}px`, height: `${l.r * 1.6}px` }"></i>{{ l.label }}<b>{{ l.n }}</b>
             </button>
-          </header>
+          </div>
+        </div>
+      </section>
 
-          <!-- Checks in this category -->
-          <div class="chk-row">
-            <span
-              v-for="c in checksOf(cat.id)"
-              :key="c.id"
-              class="chk"
-              :class="`st-${c.status}`"
-              :title="`${c.description} · ${kindLabel(c.kind)}${c.duration_ms ? ' · ' + c.duration_ms + 'ms' : ''}`"
-            >
-              <span class="chk-dot"></span>
-              <span class="chk-name">{{ c.name }}</span>
-              <span class="chk-kind">{{ c.kind === "active" ? "◉" : "○" }}</span>
-              <span v-if="c.status === 'issues'" class="chk-n">{{ c.count }}</span>
-              <span v-else-if="c.status === 'pass'" class="chk-ok">✓</span>
-              <span v-else-if="c.status === 'skipped'" class="chk-sk">skipped</span>
-              <span v-else-if="c.status === 'error'" class="chk-er">error</span>
-              <span v-else class="chk-nr">—</span>
-            </span>
-          </div>
+      <section v-if="todo.length">
+        <div class="title">
+          <h2>{{ area ? areaName(area) : "What to fix" }}</h2>
+          <button v-if="area || level" type="button" class="clear" @click="area = level = ''">Show all {{ todo.length }}</button>
+        </div>
+        <TransitionGroup name="row" tag="ul" class="rows">
+          <li v-for="f in shown" :key="f.id" :style="{ '--tone': levelOf(f).tone }">
+            <button type="button" @click="open = f.id">
+              <i class="mark" aria-hidden="true"></i>
+              <span class="what"><b>{{ f.title }}</b><small>{{ f.affected?.length ? f.affected.slice(0, 3).join(", ") + (f.affected.length > 3 ? ` and ${f.affected.length - 3} more` : "") : areaName(f.category) }}</small></span>
+              <span class="lvl">{{ levelOf(f).label }}</span>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>
+            </button>
+          </li>
+          <li v-if="!shown.length" key="none" class="none">Nothing here.</li>
+        </TransitionGroup>
+      </section>
 
-          <!-- Findings in this category -->
-          <div v-if="shownFindings(cat.id).length" class="findings">
-            <div v-for="f in shownFindings(cat.id)" :key="f.id" class="finding" :class="sevCls(f.severity)">
-              <button class="f-head" @click="toggle(f.id)">
-                <span class="sev" :class="sevCls(f.severity)">{{ f.severity }}</span>
-                <span class="f-title">{{ f.title }}</span>
-                <span v-if="f.cvss" class="f-cvss">CVSS {{ f.cvss.toFixed(1) }}</span>
-                <span v-if="f.resource" class="f-res">{{ f.resource }}</span>
-                <svg class="f-caret" :class="{ open: expanded.has(f.id) }" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6" /></svg>
-              </button>
-              <div v-show="expanded.has(f.id)" class="f-body">
-                <div class="f-tags">
-                  <span v-if="f.owasp" class="tag owasp">{{ f.owasp }}</span>
-                  <span v-if="f.cwe" class="tag cwe">{{ f.cwe }}</span>
-                </div>
-                <p class="f-detail">{{ f.detail }}</p>
-                <div v-if="f.evidence" class="f-evidence"><span class="ev-k">evidence</span><code>{{ f.evidence }}</code></div>
-                <p class="f-rec"><span class="f-rec-k">Remediation</span> {{ f.recommendation }}</p>
-                <div v-if="f.references && f.references.length" class="f-refs">
-                  <a v-for="(r, i) in f.references" :key="i" :href="r" target="_blank" rel="noopener noreferrer">{{ refHost(r) }} ↗</a>
-                </div>
-              </div>
-            </div>
+      <section v-if="fine.length" class="fine">
+        <h2>Fine with me <span>{{ fine.length }}</span></h2>
+        <div class="chips">
+          <button v-for="f in fine" :key="f.id" type="button" :aria-label="`Bring back: ${f.title}`" title="Bring back" @click="accept(f, false)">
+            {{ f.title }}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17" /></svg>
+          </button>
+        </div>
+      </section>
+
+      <section class="all">
+        <h2>Everything checked</h2>
+        <div class="grid">
+          <div v-for="a in areas" :key="a.id">
+            <h3>{{ a.name }}</h3>
+            <ul>
+              <li v-for="c in checks.filter((c) => c.category === a.id)" :key="c.id" :class="[c.status, { now: running && scan?.current === c.name }]" :title="c.description">
+                <svg viewBox="0 0 20 20" aria-hidden="true">
+                  <path v-if="c.status === 'pass'" d="M5 10.5l3.4 3.4L15 7" />
+                  <circle v-else-if="c.status === 'issues'" cx="10" cy="10" r="4" />
+                  <path v-else d="M6 10h8" />
+                </svg>
+                <span>{{ c.name }}<small>{{ c.note || c.scope || STATUS[c.status] }}</small></span>
+                <span class="sr">{{ STATUS[c.status] }}</span>
+              </li>
+            </ul>
           </div>
-          <div v-else-if="!catSummary(cat.id).findings" class="cat-empty ok">
-            <span class="ce-badge">✓</span> All {{ catSummary(cat.id).total }} checks passed — nothing to flag.
-            <span v-if="catSummary(cat.id).skipped" class="ce-note">({{ catSummary(cat.id).skipped }} skipped — no public target)</span>
-          </div>
-        </section>
-      </div>
+        </div>
+        <details v-if="scan?.logs.length" class="log">
+          <summary>Log</summary>
+          <ol ref="logBox" tabindex="0"><li v-for="(l, i) in scan.logs" :key="i" :class="l.level"><time>{{ clock(l.t) }}</time>{{ l.msg }}</li></ol>
+        </details>
+      </section>
     </template>
+
+    <SideDrawer v-if="detail" :title="detail.title" @close="open = ''">
+      <div class="sheet" :style="{ '--tone': levelOf(detail).tone }">
+        <div class="tags"><b><i></i>{{ levelOf(detail).label }}</b><span>{{ areaName(detail.category) }}</span><span v-if="!detail.certain">Not certain</span></div>
+        <p class="why">{{ detail.detail }}</p>
+        <ul v-if="detail.affected?.length" class="where"><li v-for="x in detail.affected" :key="x">{{ x }}</li></ul>
+        <div class="tabs" role="tablist">
+          <button type="button" role="tab" :aria-selected="step === 'fix'" @click="step = 'fix'">How to fix</button>
+          <button type="button" role="tab" :aria-selected="step === 'about'" @click="step = 'about'">How Pulse knows</button>
+        </div>
+        <div v-if="step === 'fix'" class="steps" role="tabpanel">
+          <p>{{ detail.recommendation }}</p>
+          <CommandBlock v-if="detail.fix" :title="detail.fix.where" :code="detail.fix.code" :file="!detail.fix.shell" />
+          <CommandBlock v-if="detail.fix?.check" title="See if it worked" :code="detail.fix.check" />
+        </div>
+        <div v-else class="steps" role="tabpanel">
+          <p>{{ checks.find((c) => c.id === detail!.check_id)?.description }}.</p>
+          <pre v-if="detail.evidence">{{ detail.evidence }}</pre>
+          <p class="refs">
+            <span v-if="detail.owasp">{{ detail.owasp }}</span><span v-if="detail.cwe">{{ detail.cwe }}</span>
+            <a v-for="r in detail.references" :key="r" :href="r" target="_blank" rel="noopener noreferrer">Read more at {{ host(r) }}</a>
+          </p>
+        </div>
+        <button type="button" class="quiet accept" @click="accept(detail, !isOk(detail))">{{ isOk(detail) ? "Bring it back" : "I'm fine with this" }}</button>
+      </div>
+    </SideDrawer>
   </div>
 </template>
 
 <style scoped>
-.actions {
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
+svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
-.run {
-  display: inline-flex;
+.stage {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
   align-items: center;
-  gap: 7px;
-  padding: 8px 14px;
-  border-radius: 10px;
-  font-family: var(--pulse-font-mono);
-  font-weight: 700;
-  font-size: 13px;
-  cursor: pointer;
-  border: 1px solid var(--pulse-border);
+  gap: clamp(20px, 5vw, 64px);
+  margin-bottom: 44px;
 }
-.run.primary {
+.lead h2 {
+  margin: 0;
+  font-family: var(--pulse-font-display);
+  font-size: clamp(27px, 3.4vw, 42px);
+  font-weight: 700;
+  line-height: 1.1;
+  letter-spacing: -0.03em;
+  text-wrap: balance;
+}
+.lead p {
+  margin: 12px 0 0;
+  font-size: 15px;
+  color: var(--pulse-text-muted);
+}
+.lead .trouble {
+  color: var(--pulse-down);
+}
+.progress {
+  height: 8px;
+  margin-top: 20px;
+  overflow: hidden;
+  border-radius: 4px;
+  background: var(--pulse-surface-2);
+}
+.progress i {
+  display: block;
+  height: 100%;
+  border-radius: 4px;
+  background: var(--pulse-accent);
+  transform-origin: left;
+  transition: transform 0.6s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.go {
+  height: 46px;
+  margin: 24px 0 28px;
+  padding: 0 26px;
+  border: 0;
+  border-radius: 23px;
   background: var(--pulse-accent);
   color: var(--pulse-accent-ink);
-  border: 0;
+  font-size: 15px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform 0.15s, opacity 0.2s;
 }
-.run.ghost {
-  background: var(--pulse-surface);
-  color: var(--pulse-text);
+.go:active {
+  transform: scale(0.97);
 }
-.run:disabled {
+.go:disabled {
   opacity: 0.55;
   cursor: default;
 }
-.spin {
-  animation: spin 0.8s linear infinite;
-}
-@keyframes spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-/* Progress card + console */
-.progress-card {
-  background: var(--pulse-surface);
-  border: 1px solid var(--pulse-border);
-  border-radius: 14px;
-  padding: 14px 16px;
-  margin-bottom: 16px;
-}
-.progress-card.live {
-  border-color: rgba(199, 245, 66, 0.4);
-}
-.pc-head {
+.levels {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  margin-bottom: 10px;
-}
-.pc-left {
-  display: flex;
-  align-items: center;
-  gap: 9px;
   flex-wrap: wrap;
+  gap: 8px;
 }
-.pc-dot {
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  background: var(--pulse-accent);
-  flex-shrink: 0;
-}
-.pc-dot.pulse {
-  animation: pulse 1.1s ease-in-out infinite;
-}
-@keyframes pulse {
-  0%, 100% { opacity: 1; transform: scale(1); }
-  50% { opacity: 0.35; transform: scale(0.8); }
-}
-.pc-status {
-  font-weight: 600;
-  font-size: 13.5px;
-}
-.pc-meta {
-  font-family: var(--pulse-font-mono);
-  font-size: 11.5px;
-  color: var(--pulse-text-muted);
-}
-.pc-toggle {
-  background: transparent;
+.levels button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 14px;
   border: 1px solid var(--pulse-border);
+  border-radius: 18px;
+  background: var(--pulse-solid);
+  color: var(--pulse-text);
+  font-size: 13.5px;
+  cursor: pointer;
+  transition: border-color 0.2s, background 0.2s;
+}
+.levels button:hover,
+.levels .on {
+  border-color: var(--tone);
+}
+.levels .on {
+  background: color-mix(in srgb, var(--tone) 14%, var(--pulse-solid));
+}
+.levels i {
+  border-radius: 50%;
+  background: var(--tone);
+}
+.levels b {
   color: var(--pulse-text-muted);
-  border-radius: 8px;
-  padding: 4px 10px;
-  font-size: 11.5px;
+}
+.quiet {
+  height: 36px;
+  padding: 0 16px;
+  border: 1px solid var(--pulse-border);
+  border-radius: 18px;
+  background: var(--pulse-solid);
+  color: var(--pulse-text);
+  font-size: 13.5px;
   cursor: pointer;
 }
-.bar-track {
-  height: 6px;
-  border-radius: 999px;
-  background: var(--pulse-surface-2);
-  overflow: hidden;
+.quiet:hover {
+  border-color: var(--pulse-text-muted);
 }
-.bar-fill {
-  height: 100%;
-  background: var(--pulse-accent);
-  border-radius: 999px;
-  transition: width 0.4s ease;
-}
-.console {
-  margin-top: 12px;
-  max-height: 220px;
-  overflow-y: auto;
-  background: var(--pulse-solid-2);
-  border: 1px solid var(--pulse-border);
-  border-radius: 10px;
-  padding: 8px 10px;
-  font-family: var(--pulse-font-mono);
-  font-size: 11.5px;
-  line-height: 1.7;
-}
-.log {
-  display: flex;
-  gap: 8px;
-  white-space: nowrap;
-}
-.log-t {
-  color: var(--pulse-text-muted);
-  opacity: 0.7;
-  flex-shrink: 0;
-}
-.log-lvl {
-  flex-shrink: 0;
-  width: 52px;
-  text-transform: uppercase;
-  font-size: 10px;
-  letter-spacing: 0.04em;
-  opacity: 0.9;
-}
-.log-chk {
-  flex-shrink: 0;
-  color: var(--pulse-text-muted);
-}
-.log-msg {
-  white-space: normal;
-}
-.lvl-info .log-lvl { color: var(--pulse-text-muted); }
-.lvl-success .log-lvl, .lvl-success .log-msg { color: var(--pulse-accent); }
-.lvl-warn .log-lvl, .lvl-warn .log-msg { color: var(--pulse-degraded); }
-.lvl-error .log-lvl, .lvl-error .log-msg { color: var(--pulse-down); }
-
-/* Summary */
-.summary {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  margin-bottom: 16px;
-  flex-wrap: wrap;
-}
-.grade {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 10px 16px 10px 12px;
-  border-radius: 12px;
-  border: 1px solid var(--pulse-border);
-  background: var(--pulse-surface);
-}
-.grade-letter {
-  font-size: 26px;
-  font-weight: 800;
-  font-family: var(--pulse-font-mono);
-  line-height: 1;
-}
-.grade-label {
-  font-size: 12.5px;
-  color: var(--pulse-text-muted);
-}
-.g-a .grade-letter { color: var(--pulse-accent); }
-.g-b .grade-letter { color: #7dd3fc; }
-.g-c .grade-letter { color: var(--pulse-degraded); }
-.g-d .grade-letter { color: #fb923c; }
-.g-f .grade-letter { color: var(--pulse-down); }
-/* Export menu */
 .export {
   position: relative;
 }
-.export-menu {
+.menu {
   position: absolute;
-  top: calc(100% + 6px);
+  z-index: 20;
+  top: 42px;
   right: 0;
-  z-index: 30;
-  min-width: 268px;
+  width: 190px;
   padding: 6px;
-  border-radius: 12px;
-  background: var(--pulse-solid);
   border: 1px solid var(--pulse-border);
+  border-radius: 16px;
+  background: var(--pulse-solid);
   box-shadow: var(--pulse-shadow);
 }
-.export-item {
+.menu button {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
+  justify-content: space-between;
   width: 100%;
-  padding: 8px 10px;
+  padding: 10px 12px;
   border: 0;
-  border-radius: 9px;
-  background: transparent;
-  text-align: left;
+  border-radius: 11px;
+  background: none;
+  color: var(--pulse-text);
+  font-size: 13.5px;
   cursor: pointer;
 }
-.export-item:hover {
+.menu button:hover {
   background: var(--pulse-surface-2);
 }
-.ei-name {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--pulse-text);
-}
-.ei-hint {
-  font-size: 11px;
+.menu span {
   color: var(--pulse-text-muted);
 }
-.export-note {
-  margin: 4px 6px 2px;
-  padding-top: 7px;
-  border-top: 1px solid var(--pulse-border);
-  font-size: 11px;
-  line-height: 1.5;
-  color: var(--pulse-text-muted);
-}
-.no-match {
+.title {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 22px;
-  border-radius: 14px;
-  border: 1px dashed var(--pulse-border);
+  gap: 14px;
+  min-height: 32px;
+  margin-bottom: 8px;
+}
+section > h2,
+.title h2 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 700;
+}
+h2 span {
+  font-weight: 400;
   color: var(--pulse-text-muted);
-  font-size: 13px;
-  margin-bottom: 14px;
-}
-.fn-sep {
-  color: var(--pulse-text-muted);
-}
-.fn-sev {
-  text-transform: uppercase;
-  font-size: 11px;
-  letter-spacing: 0.04em;
-}
-.sev-pills {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.sev-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 5px 11px;
-  border-radius: 999px;
-  border: 1px solid var(--pulse-border);
-  background: var(--pulse-surface);
-  cursor: pointer;
-  font-family: var(--pulse-font-mono);
-}
-.sev-pill.active {
-  box-shadow: 0 0 0 2px var(--pulse-accent) inset;
-}
-.sev-pill.muted {
-  opacity: 0.5;
-}
-.sp-n {
-  font-weight: 800;
-  font-size: 13px;
-}
-.sp-l {
-  font-size: 10px;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: var(--pulse-text-muted);
-}
-.sev-critical .sp-n, .sev-pill.sev-critical .sp-n { color: #fca5a5; }
-.sev-high .sp-n { color: #fb923c; }
-.sev-medium .sp-n { color: var(--pulse-degraded); }
-.sev-low .sp-n { color: #7dd3fc; }
-.sev-info .sp-n { color: var(--pulse-text-muted); }
-.ran {
-  font-size: 11.5px;
-  color: var(--pulse-text-muted);
-  margin-left: 4px;
-}
-.filter-note {
-  font-size: 12.5px;
-  color: var(--pulse-text-muted);
-  margin-bottom: 12px;
-  display: flex;
-  gap: 6px;
-  align-items: center;
-  flex-wrap: wrap;
-}
-.filter-note b {
-  color: var(--pulse-text);
 }
 .clear {
+  border: 0;
   background: none;
-  border: 0;
   color: var(--pulse-accent);
-  cursor: pointer;
-  font-size: 12.5px;
-}
-
-/* Category sections */
-.cats {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-.cat {
-  background: var(--pulse-surface);
-  border: 1px solid var(--pulse-border);
-  border-radius: 14px;
-  padding: 16px;
-}
-.cat-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 12px;
-}
-.cat-title-wrap {
-  display: flex;
-  gap: 12px;
-}
-.cat-bar {
-  width: 3px;
-  border-radius: 2px;
-  background: var(--pulse-border);
-  flex-shrink: 0;
-}
-.cat.sev-critical .cat-bar { background: var(--pulse-down); }
-.cat.sev-high .cat-bar { background: #fb923c; }
-.cat.sev-medium .cat-bar { background: var(--pulse-degraded); }
-.cat.sev-low .cat-bar { background: #7dd3fc; }
-.cat.sev-info .cat-bar { background: var(--pulse-unknown); }
-.cat.clean .cat-bar { background: var(--pulse-accent); }
-.cat-title {
-  font-size: 14.5px;
-  font-weight: 650;
-  margin: 0 0 3px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.cat-count {
-  font-family: var(--pulse-font-mono);
-  font-size: 11px;
-  font-weight: 700;
-  color: #fca5a5;
-  background: rgba(248, 113, 113, 0.12);
-  padding: 1px 8px;
-  border-radius: 999px;
-}
-.cat-ok {
-  font-size: 10px;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: var(--pulse-accent);
-}
-.cat-desc {
-  font-size: 12.5px;
-  color: var(--pulse-text-muted);
-  margin: 0;
-  line-height: 1.5;
-  max-width: 62ch;
-}
-.cat-run {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  background: var(--pulse-surface-2);
-  border: 1px solid var(--pulse-border);
-  color: var(--pulse-text);
-  border-radius: 8px;
-  padding: 6px 11px;
-  font-size: 12px;
-  font-family: var(--pulse-font-mono);
-  cursor: pointer;
-  flex-shrink: 0;
-}
-.cat-run:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-
-/* Check chips */
-.chk-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 7px;
-  margin-bottom: 12px;
-}
-.chk {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  padding: 6px 10px;
-  border-radius: 9px;
-  background: var(--pulse-solid-2);
-  border: 1px solid var(--pulse-border);
-  font-family: var(--pulse-font-mono);
-  font-size: 11.5px;
-}
-.chk-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--pulse-unknown);
-  flex-shrink: 0;
-}
-.st-pass .chk-dot { background: var(--pulse-accent); }
-.st-issues .chk-dot { background: var(--pulse-down); }
-.st-skipped .chk-dot { background: var(--pulse-unknown); }
-.st-error .chk-dot { background: var(--pulse-degraded); }
-.st-not_run .chk-dot { background: var(--pulse-border); }
-.chk-kind {
-  font-size: 9px;
-  color: var(--pulse-text-muted);
-  opacity: 0.7;
-}
-.chk-n {
-  font-weight: 700;
-  color: #fca5a5;
-}
-.chk-ok { color: var(--pulse-accent); }
-.chk-sk, .chk-nr {
-  font-size: 10px;
-  color: var(--pulse-text-muted);
-}
-.chk-er {
-  font-size: 10px;
-  color: var(--pulse-degraded);
-}
-
-/* Findings */
-.findings {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.finding {
-  border-radius: 11px;
-  background: var(--pulse-solid-2);
-  border: 1px solid var(--pulse-border);
-  border-left: 3px solid var(--pulse-border);
-  overflow: hidden;
-}
-.finding.sev-critical { border-left-color: var(--pulse-down); }
-.finding.sev-high { border-left-color: #fb923c; }
-.finding.sev-medium { border-left-color: var(--pulse-degraded); }
-.finding.sev-low { border-left-color: #7dd3fc; }
-.finding.sev-info { border-left-color: var(--pulse-unknown); }
-.f-head {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  padding: 11px 13px;
-  background: transparent;
-  border: 0;
-  cursor: pointer;
-  text-align: left;
-  color: var(--pulse-text);
-  flex-wrap: wrap;
-}
-.sev {
-  font-size: 9.5px;
-  font-weight: 800;
-  letter-spacing: 0.05em;
-  padding: 2px 7px;
-  border-radius: 999px;
-  flex-shrink: 0;
-}
-.sev.sev-critical { color: #fca5a5; background: rgba(248, 113, 113, 0.14); }
-.sev.sev-high { color: #fb923c; background: rgba(251, 146, 60, 0.14); }
-.sev.sev-medium { color: var(--pulse-degraded); background: rgba(251, 191, 36, 0.14); }
-.sev.sev-low { color: #7dd3fc; background: rgba(125, 211, 252, 0.14); }
-.sev.sev-info { color: var(--pulse-text-muted); background: var(--pulse-surface-2); }
-.f-title {
-  font-weight: 600;
   font-size: 13.5px;
-  flex: 1;
+  cursor: pointer;
 }
-.f-cvss {
-  font-family: var(--pulse-font-mono);
-  font-size: 10.5px;
-  color: var(--pulse-text-muted);
-  border: 1px solid var(--pulse-border);
-  padding: 1px 7px;
-  border-radius: 6px;
+.rows {
+  position: relative;
+  margin: 0 0 44px;
+  padding: 0;
+  list-style: none;
 }
-.f-res {
-  font-family: var(--pulse-font-mono);
-  font-size: 10.5px;
+.rows li {
+  width: 100%;
+}
+.rows button {
+  display: grid;
+  grid-template-columns: 12px minmax(0, 1fr) auto 18px;
+  align-items: center;
+  gap: 16px;
+  width: 100%;
+  min-height: 66px;
+  padding: 11px 14px;
+  border: 0;
+  border-radius: 16px;
+  background: none;
+  color: var(--pulse-text);
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+.rows button:hover {
+  background: var(--pulse-surface);
+}
+.rows svg {
+  width: 18px;
   color: var(--pulse-text-muted);
-  background: var(--pulse-surface-2);
-  padding: 2px 7px;
-  border-radius: 6px;
-  max-width: 240px;
+  transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.rows button:hover svg {
+  transform: translateX(4px);
+}
+.mark {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--tone);
+}
+.what b {
+  display: block;
+  font-size: 15px;
+}
+.what small {
+  display: block;
+  margin-top: 2px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.f-caret {
+  font-size: 13px;
   color: var(--pulse-text-muted);
-  transition: transform 0.2s;
-  flex-shrink: 0;
 }
-.f-caret.open {
-  transform: rotate(180deg);
+.lvl {
+  font-size: 13px;
+  color: var(--pulse-text-muted);
 }
-.f-body {
-  padding: 0 13px 13px 13px;
+.none {
+  padding: 18px 14px;
+  color: var(--pulse-text-muted);
 }
-.f-tags {
+.row-move,
+.row-enter-active {
+  transition: transform 0.4s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.25s;
+}
+.row-leave-active {
+  position: absolute;
+  transition: opacity 0.15s;
+}
+.row-enter-from,
+.row-leave-to {
+  opacity: 0;
+}
+.fine {
+  margin-bottom: 44px;
+}
+.chips {
   display: flex;
-  gap: 6px;
   flex-wrap: wrap;
-  margin-bottom: 8px;
+  gap: 6px;
+  margin-top: 12px;
 }
-.tag {
-  font-size: 10.5px;
-  font-family: var(--pulse-font-mono);
-  padding: 2px 8px;
-  border-radius: 6px;
+.chips button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 4px 12px;
   border: 1px solid var(--pulse-border);
+  border-radius: 16px;
+  background: var(--pulse-solid);
   color: var(--pulse-text-muted);
-}
-.tag.owasp { color: var(--pulse-accent); border-color: rgba(199, 245, 66, 0.3); }
-.f-detail {
   font-size: 13px;
-  color: var(--pulse-text-muted);
-  line-height: 1.6;
-  margin: 0 0 8px;
+  text-align: left;
+  cursor: pointer;
 }
-.f-evidence {
-  display: flex;
-  gap: 8px;
-  align-items: baseline;
-  background: var(--pulse-surface);
-  border: 1px solid var(--pulse-border);
-  border-radius: 8px;
-  padding: 7px 10px;
-  margin-bottom: 8px;
-  overflow-x: auto;
+.chips button:hover {
+  color: var(--pulse-text);
 }
-.ev-k {
-  font-size: 9.5px;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: var(--pulse-text-muted);
+.chips svg {
+  width: 13px;
   flex-shrink: 0;
 }
-.f-evidence code {
-  font-family: var(--pulse-font-mono);
-  font-size: 11.5px;
-  color: var(--pulse-text);
-  white-space: pre;
+.grid {
+  columns: 215px;
+  column-gap: 28px;
+  margin-top: 20px;
 }
-.f-rec {
+.grid > div {
+  break-inside: avoid;
+  padding-bottom: 26px;
+}
+h3 {
+  margin: 0 0 9px;
+  font-size: 13.5px;
+  font-weight: 700;
+}
+.grid ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.grid li {
+  position: relative;
+  display: flex;
+  gap: 10px;
+  padding: 6px 0;
+  font-size: 13.5px;
+  line-height: 1.4;
+}
+.grid small {
+  display: block;
+  font-size: 12px;
+  color: var(--pulse-text-muted);
+}
+.grid svg {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  color: var(--pulse-text-muted);
+  background: var(--pulse-surface-2);
+}
+.grid .pass svg {
+  color: var(--pulse-healthy);
+  background: color-mix(in srgb, var(--pulse-healthy) 16%, transparent);
+}
+.grid .issues svg {
+  color: var(--pulse-degraded);
+  background: color-mix(in srgb, var(--pulse-degraded) 18%, transparent);
+}
+.grid .issues circle {
+  fill: currentColor;
+  stroke: none;
+}
+.now svg {
+  animation: now 1s ease-in-out infinite alternate;
+}
+@keyframes now {
+  to { background: var(--pulse-accent); }
+}
+.sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.log {
+  margin-top: 30px;
   font-size: 13px;
-  line-height: 1.55;
+  color: var(--pulse-text-muted);
+}
+.log summary {
+  width: fit-content;
+  padding: 6px 0;
+  cursor: pointer;
+}
+.log ol {
+  max-height: 260px;
+  margin: 8px 0 0;
+  padding: 14px 16px;
+  overflow: auto;
+  border-radius: 16px;
+  list-style: none;
+  background: var(--pulse-surface);
+  font-family: var(--pulse-font-mono);
+  font-size: 12px;
+  line-height: 1.8;
+}
+.log time {
+  margin-right: 14px;
+  opacity: 0.7;
+}
+.log .warn,
+.log .error {
+  color: var(--pulse-text);
+}
+.sheet {
+  display: grid;
+  gap: 18px;
+  font-size: 14px;
+  line-height: 1.6;
+}
+.sheet p {
   margin: 0;
 }
-.f-rec-k {
-  color: var(--pulse-accent);
-  font-weight: 700;
-  margin-right: 6px;
-}
-.f-refs {
+.tags {
   display: flex;
-  gap: 12px;
   flex-wrap: wrap;
-  margin-top: 8px;
-}
-.f-refs a {
-  font-size: 11.5px;
+  gap: 4px 18px;
   color: var(--pulse-text-muted);
-  text-decoration: none;
 }
-.f-refs a:hover {
-  color: var(--pulse-accent);
-}
-.cat-empty {
-  font-size: 12.5px;
-  color: var(--pulse-text-muted);
-  padding: 4px 2px;
-}
-.cat-empty.ok {
-  display: flex;
+.tags b {
+  display: inline-flex;
   align-items: center;
   gap: 8px;
+  color: var(--pulse-text);
 }
-.ce-badge {
-  display: inline-grid;
-  place-items: center;
-  width: 22px;
-  height: 22px;
-  border-radius: 7px;
-  background: rgba(199, 245, 66, 0.14);
+.tags i {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: var(--tone);
+}
+.why {
+  font-size: 15.5px;
+}
+.where {
+  max-height: 190px;
+  margin: 0;
+  padding: 10px 14px;
+  overflow: auto;
+  border-radius: 14px;
+  list-style: none;
+  background: var(--pulse-surface);
+  font-size: 13px;
+  line-height: 1.9;
+  overflow-wrap: anywhere;
+}
+.tabs {
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 20px;
+  background: var(--pulse-surface-2);
+}
+.tabs button {
+  flex: 1;
+  height: 34px;
+  border: 0;
+  border-radius: 17px;
+  background: none;
+  color: var(--pulse-text-muted);
+  font-size: 13.5px;
+  cursor: pointer;
+}
+.tabs [aria-selected="true"] {
+  background: var(--pulse-solid);
+  color: var(--pulse-text);
+  font-weight: 700;
+}
+.steps {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+}
+.steps pre {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: var(--pulse-font-mono);
+  font-size: 12.5px;
+}
+.refs {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+  color: var(--pulse-text-muted);
+}
+.refs a {
   color: var(--pulse-accent);
-  border: 1px solid rgba(199, 245, 66, 0.3);
-  font-size: 12px;
 }
-.ce-note {
-  opacity: 0.7;
+.accept {
+  justify-self: start;
+  height: 42px;
+  border-radius: 21px;
+}
+@media (max-width: 860px) {
+  .stage {
+    grid-template-columns: 1fr;
+  }
+}
+@media (max-width: 560px) {
+  .rows button {
+    grid-template-columns: 12px minmax(0, 1fr) 18px;
+    padding: 11px 4px;
+  }
+  .lvl {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .now svg {
+    animation: none;
+  }
+  .row-move,
+  .row-enter-active,
+  .row-leave-active,
+  .progress i {
+    transition: none;
+  }
 }
 </style>

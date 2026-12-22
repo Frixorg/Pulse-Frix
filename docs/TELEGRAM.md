@@ -18,6 +18,12 @@ channel, group or direct chat.
 The token is a secret. Never commit it. If it leaks, send `/revoke` to @BotFather,
 then put the new token in `.env`. Connected chats keep working with the new token.
 
+The bot gives itself a picture, a description and a menu the first time it starts, once. What you
+change in @BotFather afterwards stays. One picture can only be set by hand: the one above
+"What can this bot do?" in an empty chat. In @BotFather, send `/mybots`, choose the bot, then
+**Edit Bot** and **Edit Description Picture**, and upload
+[description.png](./brand/telegram/description.png).
+
 ## Connect a chat
 
 1. Open **Alerts** and choose **Connect Telegram**.
@@ -35,6 +41,15 @@ connected chat for a report at any time.
 
 The code proves that whoever connects the chat has access to your Pulse. The bot reads the messages
 Telegram delivers to it, answers only the ones described here, and stores none of them.
+
+## Buttons
+
+- Under an alert, **Right now** shows how that server is doing, only to whoever pressed it.
+- Under a status report, **Refresh** updates the same message.
+- In a private chat, `/menu` has status, alerts, routines and help.
+
+Every press checks again what the chat may see. Links to Pulse need `PULSE_PUBLIC_URL`
+to be a public address.
 
 ## Run routines from the bot
 

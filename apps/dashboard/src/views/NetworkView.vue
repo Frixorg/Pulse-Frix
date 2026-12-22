@@ -16,6 +16,7 @@ import PortJack from "@/components/network/PortJack.vue";
 import { bytes } from "@/lib/format";
 import { healthTone, isRunning, num as maybe, str } from "@/lib/resources";
 import { serverName } from "@/lib/servers";
+import { choice } from "@/lib/prefs";
 import { tintOf } from "@/lib/tint";
 
 const { selected } = storeToRefs(useServersStore());
@@ -48,7 +49,7 @@ const interfaces = computed(() =>
     .sort((a, b) => ORDER.indexOf(kindOf(a.name)) - ORDER.indexOf(kindOf(b.name)) || num(b, "rx_bytes") - num(a, "rx_bytes")),
 );
 const virtual = computed(() => interfaces.value.filter((r) => kindOf(r.name) === "virtual").length);
-const scope = ref<"main" | "all">("main");
+const scope = choice("network-scope", ["main", "all"] as const);
 const shown = computed(() => (scope.value === "all" ? interfaces.value : interfaces.value.filter((r) => kindOf(r.name) !== "virtual")));
 // "unknown" is what the kernel says for tunnels that are working.
 const isUp = (r: Resource) => str(r, "operstate") !== "down";

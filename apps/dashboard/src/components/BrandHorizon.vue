@@ -1,23 +1,34 @@
 <script setup lang="ts">
+import { ref } from "vue";
 import BrandMark from "@/components/BrandMark.vue";
 
-// The logo on its horizon. A signal comes in along the line, travels through
-// the mark (its own "beat") and leaves on the other side. The timing follows
-// BrandMark: 1.8 s to draw, then a 6 s cycle whose last third is the beat.
+// The logo on its horizon. A signal comes in along the line, becomes the next
+// wave in the mark and leaves on the other side. BrandMark says when.
 defineProps<{ size?: number }>();
+
+const incoming = ref<HTMLElement | null>(null);
+const outgoing = ref<HTMLElement | null>(null);
+const run = (el: HTMLElement | null, duration: number, easing: string) =>
+  el?.animate({ transform: ["translateX(-101%)", "translateX(230%)"] }, { duration, easing });
 </script>
 
 <template>
   <div class="horizon" aria-hidden="true">
-    <span class="line in"><i></i></span>
-    <BrandMark :size="size ?? 260" motion="beat" />
-    <span class="line out"><i></i></span>
+    <span class="line in"><i ref="incoming"></i></span>
+    <BrandMark
+      :size="size ?? 260"
+      motion="beat"
+      @arrive="run(incoming, 1500, 'cubic-bezier(0.5, 0, 0.9, 0.7)')"
+      @leave="run(outgoing, 2200, 'cubic-bezier(0.1, 0.4, 0.4, 1)')"
+    />
+    <span class="line out"><i ref="outgoing"></i></span>
   </div>
 </template>
 
 <style scoped>
 .horizon {
-  --h: v-bind("`${size ?? 260}px`");
+  /* Never so tall that it pushes the headline off a short screen. */
+  --h: min(v-bind("`${size ?? 260}px`"), 56vw, 30svh);
   display: flex;
   align-items: flex-start;
   justify-content: center;
@@ -25,7 +36,7 @@ defineProps<{ size?: number }>();
   overflow: hidden;
 }
 .horizon :deep(svg) {
-  width: min(var(--h), 56vw);
+  width: var(--h);
   height: auto;
 }
 /* The still water sits a little under the middle of the mark. */
@@ -33,7 +44,7 @@ defineProps<{ size?: number }>();
   position: relative;
   flex: 1;
   height: 2px;
-  margin-top: calc(min(var(--h), 56vw) * 0.565);
+  margin-top: calc(var(--h) * 0.565);
   overflow: hidden;
   background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--pulse-accent) 45%, transparent));
   animation: grow 1.6s cubic-bezier(0.22, 1, 0.36, 1);
@@ -53,32 +64,10 @@ i {
   border-radius: 2px;
   transform: translateX(-101%);
 }
-.in i {
-  animation: arrive 6s 1.8s infinite;
-}
-.out i {
-  animation: leave 6s 1.8s infinite;
-}
 @keyframes grow {
   from { transform: scaleX(0); }
 }
-@keyframes arrive {
-  0%, 38% {
-    transform: translateX(-101%);
-    animation-timing-function: cubic-bezier(0.5, 0, 0.9, 0.7);
-  }
-  78%, 100% { transform: translateX(230%); }
-}
-@keyframes leave {
-  0% {
-    transform: translateX(-60%);
-    animation-timing-function: cubic-bezier(0.1, 0.4, 0.4, 1);
-  }
-  36%, 90% { transform: translateX(230%); animation-timing-function: step-end; }
-  91% { transform: translateX(-101%); animation-timing-function: ease-in; }
-  100% { transform: translateX(-60%); }
-}
 @media (prefers-reduced-motion: reduce) {
-  .line, i { animation: none !important; }
+  .line { animation: none; }
 }
 </style>

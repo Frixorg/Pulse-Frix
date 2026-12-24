@@ -3,11 +3,12 @@ import { ref, watch, computed, onMounted, onBeforeUnmount, nextTick } from "vue"
 import { storeToRefs } from "pinia";
 import { useServersStore } from "@/stores/servers";
 import { api } from "@/api/client";
-import type { LogEntry } from "@/api/types";
+import type { LogEntry, LogsResponse } from "@/api/types";
 import PageHeader from "@/components/PageHeader.vue";
 import EmptyState from "@/components/EmptyState.vue";
 import CustomSelect from "@/components/CustomSelect.vue";
 import { choice } from "@/lib/prefs";
+import { calm } from "@/lib/theme";
 
 const servers = useServersStore();
 const { selected } = storeToRefs(servers);
@@ -31,24 +32,63 @@ const logEl = ref<HTMLElement | null>(null);
 let poll: number | undefined;
 let searchTimer: number | undefined;
 
-async function scrollToBottom() {
+// Newer logs that wait until the reader is done with the ones on screen.
+const waiting = ref<LogsResponse | null>(null);
+const fresh = ref(0);
+let latest = 0;
+
+async function scrollToBottom(behavior: ScrollBehavior = "instant") {
   await nextTick();
-  if (logEl.value) logEl.value.scrollTop = logEl.value.scrollHeight;
+  logEl.value?.scrollTo({ top: logEl.value.scrollHeight, behavior });
+}
+function atBottom() {
+  const el = logEl.value;
+  return !el || el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+}
+/** Scrolled up, or selecting text: new lines must not move what is on screen. */
+function reading() {
+  const picked = getSelection();
+  return !atBottom() || (!!picked && !picked.isCollapsed && !!logEl.value?.contains(picked.anchorNode));
+}
+function put(resp: LogsResponse) {
+  entries.value = resp.entries ?? [];
+  truncated.value = !!resp.truncated;
+  waiting.value = null;
+}
+const lineKey = (e: LogEntry) => `${e.time}|${e.source}|${e.message}`;
+function hold(resp: LogsResponse) {
+  const seen = new Set(entries.value.map(lineKey));
+  fresh.value = (resp.entries ?? []).filter((e) => !seen.has(lineKey(e))).length;
+  waiting.value = fresh.value ? resp : null;
+}
+function showNewest() {
+  if (waiting.value) put(waiting.value);
+  logEl.value?.focus({ preventScroll: true });
+  void scrollToBottom(calm() ? "instant" : "smooth");
+}
+function onScroll() {
+  if (!waiting.value || reading()) return;
+  put(waiting.value);
+  void scrollToBottom();
 }
 
-async function load(scroll = true) {
-  if (!selected.value) return;
+/** `background` is the live refresh: it never takes the reader away from what they look at. */
+async function load(background = false) {
+  if (!selected.value || (background && loading.value)) return;
+  const mine = ++latest;
   loading.value = true;
   try {
     const resp = await api.logs(selected.value.id, source.value, q.value, range.value);
+    if (mine !== latest) return;
     sources.value = resp.sources ?? [];
-    entries.value = resp.entries ?? [];
-    truncated.value = !!resp.truncated;
-    if (scroll && live.value) await scrollToBottom();
+    if (background && entries.value.length && reading()) return hold(resp);
+    put(resp);
+    if (live.value) await scrollToBottom();
   } catch {
-    entries.value = [];
+    // One failed refresh is no reason to clear the screen.
+    if (mine === latest && !background) put({ sources: sources.value, entries: [] });
   } finally {
-    loading.value = false;
+    if (mine === latest) loading.value = false;
   }
 }
 
@@ -62,7 +102,7 @@ function setupPoll() {
 function toggleLive() {
   live.value = !live.value;
   setupPoll();
-  if (live.value) load(true);
+  if (live.value) load();
 }
 
 function fmtTime(t: string) {
@@ -96,10 +136,10 @@ onMounted(() => {
 onBeforeUnmount(() => {
   if (poll) clearInterval(poll);
 });
-watch([selected, source, range], () => load(true));
+watch([() => selected.value?.id, source, range], () => load());
 watch(q, () => {
   if (searchTimer) clearTimeout(searchTimer);
-  searchTimer = window.setTimeout(() => load(true), 300);
+  searchTimer = window.setTimeout(() => load(), 300);
 });
 </script>
 
@@ -122,15 +162,23 @@ watch(q, () => {
       </div>
 
       <p v-if="truncated" class="trunc">Showing the newest 2000 lines — narrow the range or filter to see older ones.</p>
-      <div ref="logEl" class="term">
-        <div v-if="entries.length === 0" class="term-empty">
-          {{ loading ? "Loading…" : "No logs yet — the agent ships container logs every ~20s." }}
+      <div class="screen">
+        <div ref="logEl" class="term" tabindex="0" role="region" aria-label="Log lines" @scroll.passive="onScroll">
+          <div v-if="entries.length === 0" class="term-empty">
+            {{ loading ? "Loading…" : "No logs yet — the agent ships container logs every ~20s." }}
+          </div>
+          <div v-for="(e, i) in entries" :key="i" class="line" :class="{ err: e.stream === 'stderr' }">
+            <span class="ts">{{ fmtTime(e.time) }}</span>
+            <span v-if="!source" class="src">{{ e.source }}</span>
+            <span class="msg">{{ e.message }}</span>
+          </div>
         </div>
-        <div v-for="(e, i) in entries" :key="i" class="line" :class="{ err: e.stream === 'stderr' }">
-          <span class="ts">{{ fmtTime(e.time) }}</span>
-          <span v-if="!source" class="src">{{ e.source }}</span>
-          <span class="msg">{{ e.message }}</span>
-        </div>
+        <Transition name="fresh">
+          <button v-if="waiting" class="fresh" type="button" @click="showNewest">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6" /></svg>
+            {{ fresh.toLocaleString() }} new {{ fresh === 1 ? "line" : "lines" }}
+          </button>
+        </Transition>
       </div>
     </template>
   </div>
@@ -203,6 +251,65 @@ watch(q, () => {
   font-family: var(--pulse-font-mono);
   font-size: 12.5px;
   line-height: 1.55;
+}
+.term:focus-visible {
+  outline: 2px solid var(--pulse-accent);
+  outline-offset: 2px;
+}
+.screen {
+  position: relative;
+}
+.fresh {
+  position: absolute;
+  bottom: 16px;
+  left: 50%;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 18px 0 14px;
+  border: 0;
+  border-radius: 20px;
+  background: var(--pulse-accent);
+  color: var(--pulse-accent-ink);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.35);
+  font: 700 13.5px var(--pulse-font-display);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+  transform: translateX(-50%);
+}
+.fresh svg {
+  width: 17px;
+  height: 17px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.fresh:active {
+  transform: translateX(-50%) scale(0.97);
+}
+.fresh:focus-visible {
+  outline: 2px solid var(--pulse-text);
+  outline-offset: 2px;
+}
+.fresh-enter-active {
+  transition: opacity 0.2s, transform 0.25s cubic-bezier(0.23, 1, 0.32, 1);
+}
+.fresh-leave-active {
+  transition: opacity 0.12s;
+}
+.fresh-enter-from {
+  opacity: 0;
+  transform: translateX(-50%) translateY(12px);
+}
+.fresh-leave-to {
+  opacity: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .fresh-enter-from { transform: translateX(-50%); }
 }
 .term-empty {
   color: var(--pulse-text-muted);

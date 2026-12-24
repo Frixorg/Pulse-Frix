@@ -67,7 +67,13 @@ const parts = [
         <RouterLink class="gh" to="/docs">Docs</RouterLink>
         <a class="gh" :href="REPO">GitHub</a>
         <ThemeToggle :show-label="false" />
-        <RouterLink class="btn line" :to="isAuthed ? '/app' : '/login'">{{ isAuthed ? "Dashboard" : "Sign in" }}</RouterLink>
+        <RouterLink class="btn line" :to="isAuthed ? '/app' : '/login'">
+          <svg v-if="isAuthed" class="tiles" viewBox="0 0 18 18" aria-hidden="true">
+            <rect x="1" y="1" width="7" height="9" rx="2" /><rect x="10" y="1" width="7" height="5" rx="2" />
+            <rect x="1" y="12" width="7" height="5" rx="2" /><rect x="10" y="8" width="7" height="9" rx="2" />
+          </svg>
+          {{ isAuthed ? "Dashboard" : "Sign in" }}
+        </RouterLink>
       </nav>
     </header>
 
@@ -80,9 +86,13 @@ const parts = [
           <RouterLink class="btn" :to="isAuthed ? '/app' : '/login'">{{ isAuthed ? "Open dashboard" : "Add your server" }}</RouterLink>
           <a class="btn line" href="#host">Host it yourself</a>
         </div>
+        <a class="more" href="#found">
+          Scroll to see more
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
+        </a>
       </section>
 
-      <section class="found">
+      <section id="found" class="found">
         <h2>Nothing to set up. It looks around by itself.</h2>
         <FoundWave />
       </section>
@@ -246,8 +256,29 @@ button:focus-visible {
   border-color: var(--pulse-text-muted);
 }
 nav .btn {
+  gap: 8px;
   min-height: 40px;
   padding: 0 18px;
+  background: var(--pulse-solid);
+}
+.tiles {
+  width: 18px;
+  height: 18px;
+  margin-left: -4px;
+  fill: var(--pulse-accent);
+}
+/* Two tones, swapped on hover. */
+.tiles rect {
+  transition: opacity 0.2s;
+}
+.tiles rect:nth-child(2),
+.tiles rect:nth-child(3),
+.btn:hover .tiles rect {
+  opacity: 0.45;
+}
+.btn:hover .tiles rect:nth-child(2),
+.btn:hover .tiles rect:nth-child(3) {
+  opacity: 1;
 }
 h1,
 h2,
@@ -259,12 +290,46 @@ p {
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: 44px 0 0;
+  /* The first screen, less the header: the rest of the page starts below it. */
+  min-height: calc(100svh - 76px);
+  padding: 20px 0;
   text-align: center;
 }
+/* Auto margins centre the content and keep the scroll hint at the bottom. */
+.hero > :first-child {
+  margin-top: auto;
+}
+.more {
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  margin-top: auto;
+  padding: 16px 12px 0;
+  font-size: 14px;
+  color: var(--pulse-text-muted);
+}
+.more:hover {
+  color: var(--pulse-text);
+}
+.more svg {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  animation: nudge 2.4s cubic-bezier(0.77, 0, 0.175, 1) infinite;
+}
+@keyframes nudge {
+  50% { transform: translateY(5px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .more svg { animation: none; }
+}
 h1 {
-  margin-top: 40px;
-  font-size: clamp(38px, 7.4vw, 84px);
+  margin-top: clamp(18px, 4.5svh, 40px);
+  font-size: clamp(38px, min(7.4vw, 11svh), 84px);
   font-weight: 700;
   line-height: 1.02;
   letter-spacing: -0.04em;
@@ -378,9 +443,6 @@ footer .brand {
 @media (max-width: 640px) {
   .gh {
     display: none;
-  }
-  .hero {
-    padding-top: 20px;
   }
   dl div {
     grid-template-columns: 1fr;

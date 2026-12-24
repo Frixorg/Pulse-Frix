@@ -62,6 +62,8 @@ function takeTheme(v: unknown) {
 export function reduceMotion(): boolean {
   return read(MOTION_KEY) === "1";
 }
+/** Whether to hold still: asked for here or by the system. */
+export const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches || reduceMotion();
 export function setReduceMotion(on: boolean) {
   write(MOTION_KEY, on ? "1" : "0");
   document.documentElement.classList.toggle("reduce-motion", on);

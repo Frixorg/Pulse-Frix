@@ -2,9 +2,10 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { bytes } from "@/lib/format";
 
-// Traffic between the internet and the server: two woven streams with light
-// travelling along them. Busier traffic means faster and more of it. Drawn on
-// a canvas so a new reading eases into the motion instead of restarting it.
+// Traffic between the internet and the server: two woven streams that leave one
+// icon, bow apart and meet again under the other, with light travelling along
+// them. Busier traffic means faster and more of it. Drawn on a canvas so a new
+// reading eases into the motion instead of restarting it.
 const props = defineProps<{ rateIn?: number; rateOut?: number; name: string }>();
 
 const canvas = ref<HTMLCanvasElement | null>(null);
@@ -16,20 +17,20 @@ const outText = computed(() => text(props.rateOut, shown.value.out));
 const STRANDS = 5;
 const PACKETS = 16;
 const TAIL = 14;
+/** Canvas past the icon centres, where the streams meet. The CSS margins include it. */
+const PAD = 14;
 /** 0 when idle, 1 at about 100 MB/s; every tenfold step looks the same size. */
 const energy = (v?: number) => (v && v > 0 ? Math.min(1, Math.max(0.12, Math.log10(v) / 8)) : 0);
 
 interface Stream {
   dir: 1 | -1;
-  y: number;
   level: number;
   phase: number;
   color: string;
   packets: { at: number; strand: number }[];
 }
-const stream = (dir: 1 | -1, y: number, v?: number): Stream => ({
+const stream = (dir: 1 | -1, v?: number): Stream => ({
   dir,
-  y,
   level: energy(v),
   phase: dir * 2,
   color: "#fff",
@@ -39,7 +40,7 @@ const stream = (dir: 1 | -1, y: number, v?: number): Stream => ({
     strand: (i * 2) % STRANDS,
   })),
 });
-const streams = [stream(1, 0.29, props.rateIn), stream(-1, 0.71, props.rateOut)];
+const streams = [stream(1, props.rateIn), stream(-1, props.rateOut)];
 
 let ctx: CanvasRenderingContext2D | null = null;
 let w = 0;
@@ -55,56 +56,59 @@ function colors() {
   streams[0].color = getComputedStyle(document.documentElement).getPropertyValue("--pulse-accent").trim() || "#c7f542";
   streams[1].color = light ? "#2a78d6" : "#5b9df5";
 }
-/** Strands meet at both ends and open up in the middle. */
+const xAt = (u: number) => PAD + u * (w - PAD * 2);
+/** In bows above the middle, out below; every strand starts and ends on it. */
 function yAt(s: Stream, strand: number, u: number) {
-  const open = Math.sin(Math.PI * u) ** 0.7;
-  const swell = Math.sin(u * Math.PI * 2 * (w / 420) - s.phase * s.dir + strand * 0.55);
-  return h * s.y + open * (swell * h * 0.1 + (strand - (STRANDS - 1) / 2) * h * 0.034);
+  const swell = Math.sin(u * Math.PI * 2 * (w / 520) - s.phase * s.dir + strand * 0.55);
+  const spread = (strand - (STRANDS - 1) / 2) * 0.034;
+  return h / 2 + Math.sin(Math.PI * u) * h * (swell * 0.09 + spread - s.dir * 0.27);
+}
+/** A comet tail: one tapered shape, so it has no visible joints. */
+function tail(s: Stream, strand: number, u: number, alpha: number) {
+  const end = Math.min(1, Math.max(0, u - (0.05 + s.level * 0.07) * s.dir));
+  if (!ctx || Math.abs(end - u) < 0.002) return;
+  const light = ctx.createLinearGradient(xAt(end), 0, xAt(u), 0);
+  light.addColorStop(0, `${s.color}00`);
+  light.addColorStop(1, s.color);
+  ctx.globalAlpha = alpha;
+  ctx.fillStyle = light;
+  ctx.beginPath();
+  for (let k = -TAIL; k <= TAIL; k++) {
+    const at = u + (end - u) * (1 - Math.abs(k) / TAIL);
+    ctx.lineTo(xAt(at), yAt(s, strand, at) + (k / TAIL) * 1.6);
+  }
+  ctx.fill();
+}
+function dot(x: number, y: number, r: number, alpha: number) {
+  if (!ctx) return;
+  ctx.globalAlpha = alpha;
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.fill();
 }
 
 function draw() {
   if (!ctx) return;
   ctx.clearRect(0, 0, w, h);
-  ctx.lineCap = "round";
   for (const s of streams) {
-    const fade = ctx.createLinearGradient(0, 0, w, 0);
-    fade.addColorStop(0, "transparent");
-    fade.addColorStop(0.12, s.color);
-    fade.addColorStop(0.88, s.color);
-    fade.addColorStop(1, "transparent");
-    ctx.strokeStyle = fade;
+    ctx.strokeStyle = s.color;
     ctx.lineWidth = 1.25;
     ctx.globalAlpha = 0.16 + s.level * 0.2;
     for (let i = 0; i < STRANDS; i++) {
       ctx.beginPath();
-      for (let x = 0; x <= w; x += 8) ctx.lineTo(x, yAt(s, i, x / w));
+      for (let k = 0; k <= 120; k++) ctx.lineTo(xAt(k / 120), yAt(s, i, k / 120));
       ctx.stroke();
     }
     // The last packet fades in, so the count changes without popping.
     const count = s.level * PACKETS;
-    ctx.fillStyle = ctx.strokeStyle = s.color;
     s.packets.forEach((p, i) => {
-      const alpha = Math.min(1, Math.max(0, count - i)) * Math.min(1, Math.sin(Math.PI * p.at) * 3);
+      const alpha = Math.min(1, Math.max(0, count - i)) * Math.min(1, Math.sin(Math.PI * p.at) * 20);
       if (alpha <= 0) return;
       const u = s.dir > 0 ? p.at : 1 - p.at;
-      const step = ((0.05 + s.level * 0.07) / TAIL) * s.dir;
-      for (let k = TAIL; k > 0; k--) {
-        const a = u - step * k;
-        const b = a + step;
-        if (a < 0 || a > 1 || b < 0 || b > 1) continue;
-        ctx!.globalAlpha = alpha * (1 - k / (TAIL + 1)) ** 1.6;
-        ctx!.lineWidth = 2.6 * (1 - k / (TAIL * 1.6));
-        ctx!.beginPath();
-        ctx!.moveTo(a * w, yAt(s, p.strand, a));
-        ctx!.lineTo(b * w, yAt(s, p.strand, b));
-        ctx!.stroke();
-      }
-      for (const [r, o] of [[7, 0.14], [2.4, 1]] as const) {
-        ctx!.globalAlpha = alpha * o;
-        ctx!.beginPath();
-        ctx!.arc(u * w, yAt(s, p.strand, u), r, 0, Math.PI * 2);
-        ctx!.fill();
-      }
+      tail(s, p.strand, u, alpha);
+      ctx!.fillStyle = s.color;
+      dot(xAt(u), yAt(s, p.strand, u), 7, alpha * 0.14);
+      dot(xAt(u), yAt(s, p.strand, u), 2.4, alpha);
     });
   }
   ctx.globalAlpha = 1;
@@ -189,7 +193,7 @@ watch(() => [props.rateIn, props.rateOut], () => calm() && still());
     </div>
     <div class="end">
       <svg viewBox="0 0 48 48" aria-hidden="true"><rect x="8" y="9" width="32" height="9" rx="2.5" /><rect x="8" y="20" width="32" height="9" rx="2.5" /><rect x="8" y="31" width="32" height="9" rx="2.5" /><path d="M13 13.5h.01M13 24.5h.01M13 35.5h.01M20 13.5h14M20 24.5h14M20 35.5h14" /></svg>
-      <b>{{ name }}</b>
+      <b :title="name">{{ name }}</b>
     </div>
   </section>
 </template>
@@ -205,15 +209,26 @@ watch(() => [props.rateIn, props.rateOut], () => calm() && still());
   background: var(--pulse-solid);
 }
 .end {
+  position: relative;
+  z-index: 1;
   display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
+  justify-content: center;
   width: 116px;
   flex-shrink: 0;
   font-size: 13px;
   text-align: center;
   overflow-wrap: anywhere;
+}
+/* Out of the flow, so the icon stays centred on the point the streams meet at. */
+.end b {
+  position: absolute;
+  top: calc(100% + 8px);
+  inset-inline: 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  overflow: hidden;
 }
 .end svg {
   width: 54px;
@@ -223,14 +238,20 @@ watch(() => [props.rateIn, props.rateOut], () => calm() && still());
   stroke-width: 1.6;
   stroke-linecap: round;
 }
+/* Solid, so the streams pass out of sight behind the icon. */
+.end svg :is(circle, rect) {
+  fill: var(--pulse-solid);
+}
 .mid {
   flex: 1;
   min-width: 0;
 }
 canvas {
   display: block;
-  width: 100%;
-  height: 168px;
+  /* Each side: gap + half of .end + PAD. */
+  width: calc(100% + 160px);
+  height: 190px;
+  margin: 0 -80px;
 }
 p {
   display: flex;
@@ -274,7 +295,9 @@ html.light p i.out {
     height: 40px;
   }
   canvas {
-    height: 110px;
+    width: calc(100% + 96px);
+    height: 130px;
+    margin: 0 -48px;
   }
   p b {
     font-size: 18px;

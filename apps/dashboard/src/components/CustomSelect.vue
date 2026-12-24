@@ -91,7 +91,8 @@ function outside(e: Event) {
   const t = e.target as Node;
   if (!root.value?.contains(t) && !menu.value?.contains(t)) open.value = false;
 }
-const scrolled = (e: Event) => e.target !== menu.value && (open.value = false);
+// Only a scroll that moves the button. Something else scrolling, like live logs, leaves the menu open.
+const scrolled = (e: Event) => (e.target as Node).contains(root.value) && (open.value = false);
 const shut = () => (open.value = false);
 function listen(on: boolean) {
   const f = on ? "addEventListener" : "removeEventListener";

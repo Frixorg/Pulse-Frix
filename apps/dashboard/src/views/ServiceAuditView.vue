@@ -151,7 +151,7 @@ const used = computed(() => (data.value?.nodes ?? []).map((n) => ({ id: n.id, na
 
 <template>
   <div>
-    <PageHeader title="Cleanup" subtitle="What this server could do without.">
+    <PageHeader title="Cleanup">
       <template #actions><RefreshButton :loading="loading" :updated-at="updatedAt" :disabled="!selected" @refresh="load" /></template>
     </PageHeader>
     <EmptyState v-if="loaded && !data" title="Nothing to show yet" message="This fills in after the first scan of the server." />
@@ -547,6 +547,10 @@ h2 span {
   .stage {
     grid-template-columns: 1fr;
     gap: 6px;
+  }
+  .lead {
+    align-items: center;
+    text-align: center;
   }
   .hit {
     grid-template-columns: 20px minmax(0, 1fr) auto;

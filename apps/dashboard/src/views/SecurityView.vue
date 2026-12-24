@@ -191,7 +191,7 @@ function exportMarkdown() {
 
 <template>
   <div>
-    <PageHeader title="Security" subtitle="How your server looks from the outside, and from within.">
+    <PageHeader title="Security">
       <template #actions>
         <div v-if="all.length" class="export">
           <button type="button" class="quiet" aria-haspopup="menu" :aria-expanded="exporting" @click="exporting = !exporting">Export</button>
@@ -420,6 +420,7 @@ svg {
 }
 .export {
   position: relative;
+  margin-left: auto;
 }
 .menu {
   position: absolute;
@@ -769,6 +770,27 @@ h3 {
 @media (max-width: 860px) {
   .stage {
     grid-template-columns: 1fr;
+    justify-items: center;
+    text-align: center;
+  }
+  .lead {
+    width: 100%;
+  }
+  .lead h2 {
+    font-size: 32px;
+  }
+  .go {
+    width: min(100%, 340px);
+    height: 54px;
+    border-radius: 27px;
+    font-size: 17px;
+  }
+  .levels {
+    justify-content: center;
+  }
+  .levels button {
+    height: 42px;
+    border-radius: 21px;
   }
 }
 @media (max-width: 560px) {

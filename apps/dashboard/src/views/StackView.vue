@@ -192,7 +192,7 @@ watch(() => selected.value?.id, () => {
 
 <template>
   <div>
-    <PageHeader title="Stack" subtitle="Everything running on this server, and the ports it opens.">
+    <PageHeader title="Stack">
       <template #actions>
         <RefreshButton :loading="loading" :updated-at="updatedAt" :disabled="!selected" @refresh="load" />
       </template>

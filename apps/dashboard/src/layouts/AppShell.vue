@@ -24,15 +24,18 @@ async function firstLoad() {
 const updates = useUpdatesStore();
 const lookAgain = window.setInterval(() => updates.load(), 30 * 60_000);
 onMounted(() => {
+  window.addEventListener("keydown", onKey);
   void firstLoad();
   void updates.load();
 });
 onBeforeUnmount(() => {
   gone = true;
+  window.removeEventListener("keydown", onKey);
   clearInterval(lookAgain);
   clearTimeout(retry);
 });
 watch(() => route.fullPath, () => (sidebarOpen.value = false));
+const onKey = (e: KeyboardEvent) => e.key === "Escape" && (sidebarOpen.value = false);
 </script>
 
 <template>
@@ -93,8 +96,8 @@ watch(() => route.fullPath, () => (sidebarOpen.value = false));
     position: fixed;
     inset: 0;
     z-index: 45;
-    background: rgba(3, 4, 6, 0.5);
-    backdrop-filter: blur(2px);
+    background: rgba(3, 4, 6, 0.6);
+    backdrop-filter: blur(3px);
     opacity: 0;
     pointer-events: none;
     transition: opacity 0.2s;

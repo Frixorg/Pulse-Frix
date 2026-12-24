@@ -77,46 +77,42 @@ watch(range, loadCharts);
 
 <template>
   <div>
-    <PageHeader :title="serverName(server)" :subtitle="server?.name && server.hostname ? server.hostname : 'Server detail'">
+    <PageHeader :title="serverName(server)">
       <template v-if="server" #title><ServerName :server="server" /></template>
       <template #actions>
-        <div class="head-actions">
-          <HealthBadge :status="summary?.health" />
-          <div class="ranges" :class="{ busy: chartsLoading }" role="group" aria-label="Chart time range">
-            <button
-              v-for="r in RANGES"
-              :key="r"
-              class="range"
-              :class="{ on: range === r, pending: pendingRange === r }"
-              :disabled="chartsLoading && pendingRange !== r"
-              :aria-pressed="range === r"
-              @click="range = r"
-            >
-              <span v-if="pendingRange === r" class="range-spin" aria-hidden="true"></span>
-              {{ r }}
-            </button>
-          </div>
-          <RefreshButton
-            label="Re-check"
-            busy-label="Re-checking…"
-            title="Re-run the check for this server: summary, topology and charts"
-            :loading="pageLoading"
-            :updated-at="lastUpdated"
-            @refresh="refresh"
-          />
+        <RefreshButton
+          title="Re-run the check for this server: summary, topology and charts"
+          :loading="pageLoading"
+          :updated-at="lastUpdated"
+          @refresh="refresh"
+        />
+        <HealthBadge :status="summary?.health" />
+        <div class="ranges" :class="{ busy: chartsLoading }" role="group" aria-label="Chart time range">
+          <button
+            v-for="r in RANGES"
+            :key="r"
+            class="range"
+            :class="{ on: range === r, pending: pendingRange === r }"
+            :disabled="chartsLoading && pendingRange !== r"
+            :aria-pressed="range === r"
+            @click="range = r"
+          >
+            <span v-if="pendingRange === r" class="range-spin" aria-hidden="true"></span>
+            {{ r }}
+          </button>
         </div>
       </template>
     </PageHeader>
 
-    <div class="grid grid-cols-2 md:grid-cols-5 gap-3 mb-3">
-      <StatCard label="CPU" :value="(summary?.cpu_percent ?? 0).toFixed(0)" suffix="%"
+    <div class="grid grid-cols-6 md:grid-cols-5 gap-3 mb-3">
+      <StatCard class="col-span-2 md:col-span-1" label="CPU" :value="(summary?.cpu_percent ?? 0).toFixed(0)" suffix="%"
         :percent="summary?.cpu_percent ?? 0" :tone="tone(summary?.cpu_percent ?? 0)" />
-      <StatCard label="Memory" :value="summary?.mem_used_pct ?? 0" suffix="%"
+      <StatCard class="col-span-2 md:col-span-1" label="Memory" :value="summary?.mem_used_pct ?? 0" suffix="%"
         :percent="summary?.mem_used_pct ?? 0" :tone="tone(summary?.mem_used_pct ?? 0)" />
-      <StatCard label="Disk" :value="summary?.disk_used_pct ?? 0" suffix="%"
+      <StatCard class="col-span-2 md:col-span-1" label="Disk" :value="summary?.disk_used_pct ?? 0" suffix="%"
         :percent="summary?.disk_used_pct ?? 0" :tone="tone(summary?.disk_used_pct ?? 0)" />
-      <StatCard label="Net RX" :value="bytes(summary?.net_rx_bytes ?? 0)" />
-      <StatCard label="Uptime" :value="uptime(summary?.uptime_sec ?? 0)" />
+      <StatCard class="col-span-3 md:col-span-1" label="Net RX" :value="bytes(summary?.net_rx_bytes ?? 0)" />
+      <StatCard class="col-span-3 md:col-span-1" label="Uptime" :value="uptime(summary?.uptime_sec ?? 0)" />
     </div>
 
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-3 mb-3">
@@ -141,12 +137,6 @@ watch(range, loadCharts);
 </template>
 
 <style scoped>
-.head-actions {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-}
 .ranges {
   display: inline-flex;
   gap: 3px;

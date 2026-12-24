@@ -42,7 +42,7 @@ onBeforeUnmount(() => document.removeEventListener("click", onDocClick));
 
 <template>
   <div ref="root" class="ss">
-    <button class="ss-btn" :class="{ open }" type="button" @click.stop="toggle">
+    <button class="ss-btn" :class="{ open }" type="button" :aria-expanded="open" @click.stop="toggle">
       <span class="ss-dot" :class="dotClass(current)"></span>
       <span class="ss-name">{{ current ? label(current) : "No server" }}</span>
       <span class="ss-count">{{ servers.list.length }} connected</span>
@@ -73,6 +73,7 @@ onBeforeUnmount(() => document.removeEventListener("click", onDocClick));
 <style scoped>
 .ss {
   position: relative;
+  min-width: 0;
 }
 .ss-btn {
   display: inline-flex;
@@ -179,5 +180,24 @@ onBeforeUnmount(() => document.removeEventListener("click", onDocClick));
 .ss-check {
   color: var(--pulse-accent);
   flex-shrink: 0;
+}
+/* Phones: the name alone. */
+@media (max-width: 640px) {
+  .ss-btn {
+    min-width: 0;
+    max-width: 100%;
+    height: 40px;
+    gap: 8px;
+  }
+  .ss-count {
+    display: none;
+  }
+  .ss-caret {
+    flex-shrink: 0;
+  }
+  .ss-item {
+    min-height: 46px;
+    font-size: 15px;
+  }
 }
 </style>

@@ -6,12 +6,14 @@ import { api } from "@/api/client";
 import type { ServerSummary, EventItem, MetricSeries, Topology, Resource } from "@/api/types";
 import PageHeader from "@/components/PageHeader.vue";
 import StatCard from "@/components/cards/StatCard.vue";
+import CountCard from "@/components/cards/CountCard.vue";
 import MetricChart from "@/components/charts/MetricChart.vue";
 import HealthBadge from "@/components/status/HealthBadge.vue";
 import TopologyGraph from "@/components/topology/TopologyGraph.vue";
 import EmptyState from "@/components/EmptyState.vue";
 import OnboardingConnect from "@/components/OnboardingConnect.vue";
 import { bytes, uptime, tone, timeAgo } from "@/lib/format";
+import { healthTone } from "@/lib/resources";
 
 // The dashboard keeps itself current: there is no refresh button because there
 // is nothing to press. A background poll pulls the newest report the agent has
@@ -30,6 +32,10 @@ const firstLoad = ref(true);
 const error = ref("");
 
 const c = computed(() => summary.value?.counts);
+const healthWord = computed(() => {
+  const h = summary.value?.health;
+  return h ? h[0] + h.slice(1).toLowerCase() : "Checking…";
+});
 
 // Stays until they close it, so the first server's arrival can be seen.
 const connecting = ref(false);
@@ -135,56 +141,49 @@ watch(() => selected.value?.id, () => {
     <EmptyState v-else-if="!selected" title="Loading your servers…" />
 
     <template v-else>
-      <PageHeader title="Dashboard" subtitle="Is my infrastructure healthy?">
+      <PageHeader title="Dashboard">
         <template #actions>
           <span v-if="error" class="head-err">{{ error }} — showing the last values received.</span>
         </template>
       </PageHeader>
-      <div class="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3 mb-3">
-        <div class="card">
-          <div class="card-title">VPS Health</div>
-          <HealthBadge :status="summary?.health" />
+      <div class="vitals">
+        <div class="card health" :style="{ '--tone': healthTone(summary?.health) }">
+          <i class="pulse-dot"></i>
+          <div>
+            <strong>{{ healthWord }}</strong>
+            <span v-if="summary">Up {{ uptime(summary.uptime_sec) }}</span>
+          </div>
         </div>
         <StatCard label="CPU" :value="(summary?.cpu_percent ?? 0).toFixed(0)" suffix="%"
-          :percent="summary?.cpu_percent ?? 0" :tone="tone(summary?.cpu_percent ?? 0)" />
+          :percent="summary?.cpu_percent ?? 0" :tone="tone(summary?.cpu_percent ?? 0)"
+          :note="summary?.cpu_cores ? `${summary.cpu_cores} ${summary.cpu_cores === 1 ? 'core' : 'cores'}` : undefined" />
         <StatCard label="RAM" :value="summary?.mem_used_pct ?? 0" suffix="%"
-          :percent="summary?.mem_used_pct ?? 0" :tone="tone(summary?.mem_used_pct ?? 0)" />
+          :percent="summary?.mem_used_pct ?? 0" :tone="tone(summary?.mem_used_pct ?? 0)"
+          :note="summary?.mem_total_bytes ? `of ${bytes(summary.mem_total_bytes)}` : undefined" />
         <StatCard label="Disk" :value="summary?.disk_used_pct ?? 0" suffix="%"
-          :percent="summary?.disk_used_pct ?? 0" :tone="tone(summary?.disk_used_pct ?? 0)" />
-        <StatCard label="Network RX" :value="bytes(summary?.net_rx_bytes ?? 0)" />
-        <StatCard label="Uptime" :value="uptime(summary?.uptime_sec ?? 0)" />
+          :percent="summary?.disk_used_pct ?? 0" :tone="tone(summary?.disk_used_pct ?? 0)"
+          :note="summary?.disk_total_bytes ? `of ${bytes(summary.disk_total_bytes)}` : undefined" />
+        <dl class="card net">
+          <div>
+            <dt><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6" /></svg>Received</dt>
+            <dd>{{ bytes(summary?.net_rx_bytes ?? 0) }}</dd>
+          </div>
+          <div>
+            <dt><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6" /></svg>Sent</dt>
+            <dd>{{ bytes(summary?.net_tx_bytes ?? 0) }}</dd>
+          </div>
+        </dl>
       </div>
 
-      <div class="grid grid-cols-1 md:grid-cols-4 gap-3 mb-3">
-        <div class="card">
-          <div class="card-title">Services</div>
-          <div class="text-sm space-y-0.5">
-            <div><span class="text-healthy font-medium">{{ c?.services_healthy ?? 0 }}</span> healthy</div>
-            <div><span class="text-degraded font-medium">{{ c?.services_degraded ?? 0 }}</span> degraded</div>
-            <div><span class="text-down font-medium">{{ c?.services_down ?? 0 }}</span> down</div>
-          </div>
-        </div>
-        <div class="card">
-          <div class="card-title">Containers</div>
-          <div class="text-sm space-y-0.5">
-            <div><span class="text-healthy font-medium">{{ c?.containers_running ?? 0 }}</span> running</div>
-            <div><span class="text-down font-medium">{{ c?.containers_unhealthy ?? 0 }}</span> unhealthy</div>
-          </div>
-        </div>
-        <div class="card">
-          <div class="card-title">Domains</div>
-          <div class="text-sm space-y-0.5">
-            <div><span class="text-healthy font-medium">{{ c?.domains_online ?? 0 }}</span> online</div>
-            <div><span class="text-degraded font-medium">{{ c?.domains_ssl_expiring ?? 0 }}</span> SSL expiring</div>
-          </div>
-        </div>
-        <div class="card">
-          <div class="card-title">Alerts</div>
-          <div class="text-sm space-y-0.5">
-            <div><span class="text-down font-medium">{{ c?.alerts_critical ?? 0 }}</span> critical</div>
-            <div><span class="text-degraded font-medium">{{ c?.alerts_warning ?? 0 }}</span> warning</div>
-          </div>
-        </div>
+      <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-3">
+        <CountCard label="Services" to="stack" icon="M12 3l9 5-9 5-9-5zM3 12.5l9 5 9-5M3 17l9 5 9-5" :value="c?.services_healthy ?? 0" word="healthy" calm="None down"
+          :issues="[{ n: c?.services_down ?? 0, label: 'down', tone: 'down' }, { n: c?.services_degraded ?? 0, label: 'degraded', tone: 'degraded' }]" />
+        <CountCard label="Containers" to="stack" icon="M3 7h18v10H3zM7 7v10M12 7v10M17 7v10" :value="c?.containers_running ?? 0" word="running" calm="None unhealthy"
+          :issues="[{ n: c?.containers_unhealthy ?? 0, label: 'unhealthy', tone: 'down' }]" />
+        <CountCard label="Domains" to="domains" icon="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c3.5 3 3.5 15 0 18M12 3c-3.5 3-3.5 15 0 18" :value="c?.domains_online ?? 0" word="online" calm="No SSL expiring"
+          :issues="[{ n: c?.domains_ssl_expiring ?? 0, label: 'SSL expiring', tone: 'degraded' }]" />
+        <CountCard label="Alerts" to="alerts" icon="M6 9.5a6 6 0 0 1 12 0c0 6 2.5 7 2.5 7h-17S6 15.5 6 9.5M10 20h4" :value="(c?.alerts_critical ?? 0) + (c?.alerts_warning ?? 0)" word="firing" calm="All quiet"
+          :issues="[{ n: c?.alerts_critical ?? 0, label: 'critical', tone: 'down' }, { n: c?.alerts_warning ?? 0, label: 'warning', tone: 'degraded' }]" />
       </div>
 
       <div class="grid grid-cols-1 lg:grid-cols-2 gap-3 mb-3">
@@ -219,5 +218,82 @@ watch(() => selected.value?.id, () => {
   font-size: 11.5px;
   font-family: var(--pulse-font-mono);
   color: var(--pulse-down);
+}
+.vitals {
+  display: grid;
+  grid-template-columns: 1.3fr 1fr 1fr 1fr 1.1fr;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.health {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  border-color: color-mix(in srgb, var(--tone) 32%, transparent);
+  background:
+    radial-gradient(130% 150% at 0 0, color-mix(in srgb, var(--tone) 22%, transparent), transparent 70%),
+    var(--pulse-surface);
+}
+.health i {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: var(--tone);
+  box-shadow: 0 0 0 6px color-mix(in srgb, var(--tone) 20%, transparent);
+}
+.health strong {
+  display: block;
+  font-family: var(--pulse-font-display);
+  font-size: 28px;
+  line-height: 1.1;
+  letter-spacing: -0.035em;
+}
+.health span {
+  font-size: 13px;
+  color: var(--pulse-text-muted);
+}
+.net {
+  display: grid;
+  align-content: center;
+  gap: 12px;
+  margin: 0;
+}
+.net dt {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--pulse-text-muted);
+}
+.net svg {
+  width: 14px;
+  fill: none;
+  stroke: var(--pulse-accent);
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.net dd {
+  margin: 0;
+  font-family: var(--pulse-font-display);
+  font-size: 21px;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+}
+@media (max-width: 1100px) {
+  .vitals {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .health,
+  .net {
+    grid-column: 1 / -1;
+  }
+  .health {
+    padding: 20px;
+  }
+  .net {
+    grid-template-columns: 1fr 1fr;
+  }
 }
 </style>

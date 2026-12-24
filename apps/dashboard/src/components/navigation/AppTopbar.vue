@@ -118,6 +118,12 @@ defineEmits<{ (e: "menu"): void }>();
   .menu-btn,
   .home {
     display: inline-grid;
+    flex-shrink: 0;
+  }
+  .menu-btn {
+    width: 42px;
+    height: 42px;
+    border-radius: 12px;
   }
   .sel-k {
     display: none;

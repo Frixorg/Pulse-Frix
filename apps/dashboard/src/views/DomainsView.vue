@@ -134,9 +134,9 @@ onBeforeUnmount(() => {
 
 <template>
   <div>
-    <PageHeader title="Domains" subtitle="Every site this server publishes, checked live.">
+    <PageHeader title="Domains">
       <template #actions>
-        <RefreshButton label="Check again" busy-label="Checking…" :loading="loading" :updated-at="updatedAt" :disabled="!selected" @refresh="load(true)" />
+        <RefreshButton title="Check every site again" :loading="loading" :updated-at="updatedAt" :disabled="!selected" @refresh="load(true)" />
       </template>
     </PageHeader>
 

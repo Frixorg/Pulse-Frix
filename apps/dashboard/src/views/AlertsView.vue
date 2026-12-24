@@ -169,11 +169,11 @@ watch(() => selected.value?.id, loadContainers);
 
 <template>
   <div>
-    <PageHeader title="Alerts" subtitle="Thresholds on metrics and containers." />
-
-    <div class="bar">
-      <button v-if="canManage" class="new-alert" type="button" @click="openForm">+ Define an alert</button>
-    </div>
+    <PageHeader title="Alerts">
+      <template v-if="canManage" #actions>
+        <button class="new-alert" type="button" @click="openForm">+ Define an alert</button>
+      </template>
+    </PageHeader>
 
     <TelegramPanel :rules="rulesLoaded ? rules.length : undefined" @define="openForm" />
 
@@ -278,14 +278,8 @@ watch(() => selected.value?.id, loadContainers);
 </template>
 
 <style scoped>
-.bar {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin-bottom: 18px;
-  flex-wrap: wrap;
-}
 .new-alert {
+  margin-left: auto;
   display: inline-flex;
   align-items: center;
   gap: 8px;

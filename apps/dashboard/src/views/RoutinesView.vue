@@ -171,7 +171,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div>
-    <PageHeader title="Routines" subtitle="Commands you save once and run on your server with one click.">
+    <PageHeader title="Routines">
       <template v-if="allowed && state?.available" #actions>
         <div class="acts">
           <button v-if="access" type="button" class="btn btn-primary" @click="editor = {}">New routine</button>

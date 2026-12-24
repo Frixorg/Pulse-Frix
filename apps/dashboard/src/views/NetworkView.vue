@@ -124,7 +124,7 @@ watch(
 
 <template>
   <div>
-    <PageHeader title="Network" subtitle="Traffic in and out, and what is plugged into what.">
+    <PageHeader title="Network">
       <template #actions><RefreshButton :loading="loading" :updated-at="updatedAt" :disabled="!selected" @refresh="load" /></template>
     </PageHeader>
     <EmptyState v-if="loaded && !interfaces.length && !networks.length" title="No interfaces discovered" />

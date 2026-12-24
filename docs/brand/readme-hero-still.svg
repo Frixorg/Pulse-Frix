@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 470" role="img" aria-label="PulseFrix. Observe everything. Change nothing.">
+<defs><linearGradient id="g"><stop stop-color="#c7f542" stop-opacity="0"/><stop offset="1" stop-color="#c7f542"/></linearGradient>
+<linearGradient id="a" gradientUnits="userSpaceOnUse" x1="0" x2="500"><stop stop-color="#c7f542" stop-opacity="0"/><stop offset="1" stop-color="#c7f542" stop-opacity=".5"/></linearGradient>
+<linearGradient id="b" gradientUnits="userSpaceOnUse" x1="700" x2="1200"><stop stop-color="#c7f542" stop-opacity=".5"/><stop offset="1" stop-color="#c7f542" stop-opacity="0"/></linearGradient>
+<clipPath id="l"><rect x="0" y="162.8" width="500" height="8"/></clipPath><clipPath id="r"><rect x="700" y="162.8" width="500" height="8"/></clipPath></defs>
+<rect width="1200" height="470" rx="28" fill="#0a0b0d"/><path d="M64 0V470M128 0V470M192 0V470M256 0V470M320 0V470M384 0V470M448 0V470M512 0V470M576 0V470M640 0V470M704 0V470M768 0V470M832 0V470M896 0V470M960 0V470M1024 0V470M1088 0V470M1152 0V470M0 64H1200M0 128H1200M0 192H1200M0 256H1200M0 320H1200M0 384H1200M0 448H1200" stroke="#fff" stroke-opacity=".045"/>
+<g fill="#c7f542" fill-opacity=".09"><path d="M193 129h63v63h-63zM961 257h63v63h-63zM1089 65h63v63h-63zM65 321h63v63H65z"/></g>
+<rect x="0" y="165.8" width="500" height="2" fill="url(#a)"/><rect x="700" y="165.8" width="500" height="2" fill="url(#b)"/>
+
+<g transform="translate(510 66) scale(1.8)"><path fill="#c7f542" d="M10.5 56H10.6C14.4 56 18.3 54.5 22.2 51.4C24.9 49.3 27.6 46 30.3 42.5C33 38.9 35.7 35.5 38.4 35.5C42.3 35.5 46.1 44.7 50 56C53.9 67.3 57.7 76.5 61.6 76.5C64.3 76.5 67 73.1 69.7 69.5C72.4 66 75.1 62.7 77.8 60.6C81.7 57.5 85.6 56 89.4 56H89.5A5 5 0 0 1 94.3 62.3A46 46 0 0 1 5.7 62.3A5 5 0 0 1 10.5 56Z"></path><path fill="none" stroke="#c7f542" stroke-width="8" stroke-linecap="round" d="M8.6 43A42 42 0 0 1 91.4 43"/></g>
+<g font-family="'Space Grotesk','Segoe UI',system-ui,-apple-system,Helvetica,Arial,sans-serif" text-anchor="middle" fill="#e9eef8" font-weight="700" letter-spacing="-2"><text x="600" y="334" font-size="68">Observe everything.</text><text x="600" y="408" font-size="68">Change nothing.</text></g>
+</svg>

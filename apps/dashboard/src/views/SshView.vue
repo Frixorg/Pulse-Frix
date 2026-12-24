@@ -1177,11 +1177,7 @@ const isViewer = computed(() => caps.value?.enabled === true && caps.value?.can_
 
 <template>
   <div :class="{ live, 'ssh-fs': fullscreen }" :style="keyboard ? { '--kb': `${keyboard}px` } : undefined">
-    <PageHeader
-      v-if="!live"
-      title="SSH"
-      subtitle="A real terminal on your server. Separate from the read-only agent; credentials are never stored."
-    />
+    <PageHeader v-if="!live" title="SSH" />
 
     <EmptyState
       v-if="!selected"

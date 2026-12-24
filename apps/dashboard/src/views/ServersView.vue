@@ -106,28 +106,21 @@ async function removeFromDashboard() {
 
 <template>
   <div>
-    <PageHeader
-      title="Servers"
-      subtitle="Every VPS connected to Pulse."
-    >
+    <PageHeader title="Servers">
       <template #actions>
-        <div class="head-actions">
-          <RefreshButton
-            label="Re-check servers"
-            busy-label="Checking…"
-            title="Re-run the check: re-read every connected VPS and its current status"
-            :loading="loading"
-            :updated-at="lastUpdated"
-            @refresh="refresh"
-          />
-          <button class="add-btn" @click="showAdd = true">
-            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2">
-              <path d="M12 5v14M5 12h14" />
-            </svg>
-            Add server
-          </button>
-          <SegControl v-if="list.length" v-model="view" class="view" label="View" :options="[{ value: 'cards', label: 'Cards' }, { value: 'table', label: 'Table' }]" />
-        </div>
+        <RefreshButton
+          title="Re-run the check: re-read every connected VPS and its current status"
+          :loading="loading"
+          :updated-at="lastUpdated"
+          @refresh="refresh"
+        />
+        <button class="add-btn" @click="showAdd = true">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2">
+            <path d="M12 5v14M5 12h14" />
+          </svg>
+          Add server
+        </button>
+        <SegControl v-if="list.length" v-model="view" class="view" label="View" :options="[{ value: 'cards', label: 'Cards' }, { value: 'table', label: 'Table' }]" />
       </template>
     </PageHeader>
     <EmptyState
@@ -253,12 +246,6 @@ async function removeFromDashboard() {
 </template>
 
 <style scoped>
-.head-actions {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-}
 .row {
   cursor: pointer;
   transition: background 0.12s;

@@ -105,10 +105,7 @@ watch(q, () => {
 
 <template>
   <div>
-    <PageHeader
-      title="Logs"
-      subtitle="Container logs from the agent, kept for 30 days. Redacted and escaped."
-    />
+    <PageHeader title="Logs" />
     <EmptyState v-if="!selected" title="No server selected" />
     <template v-else>
       <div class="controls">

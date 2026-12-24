@@ -102,7 +102,7 @@ watch(
 
 <template>
   <div>
-    <PageHeader title="Storage" subtitle="What fills the disk, and which project put it there.">
+    <PageHeader title="Storage">
       <template #actions><RefreshButton :loading="loading" :updated-at="updatedAt" :disabled="!selected" @refresh="load" /></template>
     </PageHeader>
     <EmptyState v-if="loaded && !disks.length && !projects.length" title="No disks discovered" />

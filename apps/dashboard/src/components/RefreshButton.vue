@@ -9,21 +9,13 @@ const props = withDefaults(
   defineProps<{
     loading?: boolean;
     updatedAt?: number | null;
-    label?: string;
-    busyLabel?: string;
     title?: string;
-    variant?: "solid" | "ghost";
-    showAge?: boolean;
     disabled?: boolean;
   }>(),
   {
     loading: false,
     updatedAt: null,
-    label: "Refresh",
-    busyLabel: "Refreshing…",
     title: "Re-run the check and pull the latest data",
-    variant: "ghost",
-    showAge: true,
     disabled: false,
   },
 );
@@ -53,35 +45,20 @@ const age = computed(() => {
 
 <template>
   <div class="rf-wrap">
-    <span v-if="showAge && updatedAt" class="rf-age" :class="{ live: loading }">
-      {{ loading ? "Checking…" : `Updated ${age}` }}
-    </span>
     <button
       class="rf"
-      :class="[variant, { busy: loading }]"
       type="button"
       :disabled="loading || disabled"
       :title="title"
       :aria-label="title"
-      :aria-busy="loading ? 'true' : 'false'"
+      :aria-busy="loading"
       @click="emit('refresh')"
     >
-      <svg
-        viewBox="0 0 24 24"
-        width="15"
-        height="15"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="2.1"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        :class="{ spin: loading }"
-        aria-hidden="true"
-      >
+      <svg viewBox="0 0 24 24" :class="{ spin: loading }" aria-hidden="true">
         <path d="M21 12a9 9 0 1 1-2.6-6.4M21 3v6h-6" />
       </svg>
-      <span>{{ loading ? busyLabel : label }}</span>
     </button>
+    <span v-if="updatedAt" class="rf-age">{{ loading ? "Checking…" : age }}</span>
   </div>
 </template>
 
@@ -89,51 +66,50 @@ const age = computed(() => {
 .rf-wrap {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
+  gap: 9px;
 }
 .rf-age {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--pulse-text-muted);
-  font-family: var(--pulse-font-mono);
   white-space: nowrap;
 }
-.rf-age.live {
-  color: var(--pulse-accent);
-}
 .rf {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  padding: 8px 14px;
-  border-radius: 10px;
-  font-family: var(--pulse-font-mono);
-  font-weight: 700;
-  font-size: 13px;
-  cursor: pointer;
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
   border: 1px solid var(--pulse-border);
-  transition: background 0.14s, color 0.14s, border-color 0.14s, transform 0.12s;
-}
-.rf.ghost {
+  border-radius: 50%;
   background: var(--pulse-surface);
-  color: var(--pulse-text);
+  color: var(--pulse-accent);
+  cursor: pointer;
+  transition: background 0.14s, border-color 0.14s, transform 0.12s;
 }
-.rf.ghost:hover:not(:disabled) {
-  background: var(--pulse-surface-2);
-  border-color: var(--pulse-accent);
+/* A finger gets 44px while the button stays small. */
+.rf::after {
+  content: "";
+  position: absolute;
+  inset: -5px;
 }
-.rf.solid {
-  background: var(--pulse-accent);
-  color: var(--pulse-accent-ink);
-  border-color: transparent;
+.rf svg {
+  width: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
-.rf.solid:hover:not(:disabled) {
-  filter: brightness(1.05);
+@media (hover: hover) {
+  .rf:hover:not(:disabled) {
+    background: var(--pulse-surface-2);
+    border-color: var(--pulse-accent);
+  }
 }
 .rf:active:not(:disabled) {
-  transform: translateY(1px);
+  transform: scale(0.92);
 }
 .rf:disabled {
-  opacity: 0.6;
   cursor: default;
 }
 .spin {

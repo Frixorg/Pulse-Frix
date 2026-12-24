@@ -188,7 +188,7 @@ const disk = computed(() => {
 
 <template>
   <div>
-    <PageHeader title="Metrics" subtitle="How hard this server is working, and what is behind it.">
+    <PageHeader title="Metrics">
       <template #actions><RefreshButton :loading="loading" :updated-at="updatedAt" :disabled="!selected" @refresh="load()" /></template>
     </PageHeader>
     <EmptyState v-if="!selected" title="No server selected" />

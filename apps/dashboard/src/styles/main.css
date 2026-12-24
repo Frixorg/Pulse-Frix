@@ -30,6 +30,7 @@ html.light {
 html {
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
+  -webkit-tap-highlight-color: transparent;
 }
 /* Phones: a tighter type scale (every rem-based size shrinks with it) and
    denser cards, so pages fit without sideways scrolling. */
@@ -78,10 +79,6 @@ h4,
   .card-title {
     @apply text-xs font-semibold uppercase tracking-wide text-muted mb-2;
   }
-  .metric-value {
-    @apply text-2xl font-semibold text-text;
-    font-family: var(--pulse-font-display);
-  }
   .btn {
     @apply inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-sm font-medium transition-all;
   }
@@ -120,19 +117,6 @@ h4,
   }
   .btn-danger:hover {
     background: rgba(248, 113, 113, 0.2);
-  }
-  .nav-link {
-    @apply flex items-center gap-3 px-3 py-2 rounded-lg text-sm transition-colors;
-    color: var(--pulse-text-muted);
-  }
-  .nav-link:hover {
-    color: var(--pulse-text);
-    background: var(--pulse-surface);
-  }
-  .nav-link-active {
-    color: var(--pulse-text);
-    background: var(--pulse-surface-2);
-    box-shadow: inset 0 0 0 1px var(--pulse-border);
   }
   .table {
     @apply w-full text-sm text-left;
@@ -178,21 +162,13 @@ h4,
   }
 }
 
-/* Thin, unobtrusive scrollbars for a technical feel. */
-::-webkit-scrollbar {
-  width: 10px;
-  height: 10px;
+/* Everything inside the page scrolls without showing a bar. The window itself
+   keeps one, for the long public pages. */
+body * {
+  scrollbar-width: none;
 }
-::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.12);
-  border-radius: 6px;
-}
-::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-html.light ::-webkit-scrollbar-thumb {
-  background: rgba(15, 20, 30, 0.2);
+body *::-webkit-scrollbar {
+  display: none;
 }
 
 /* Settings → Appearance → Reduce motion. */

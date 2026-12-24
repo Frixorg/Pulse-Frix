@@ -190,16 +190,22 @@ function onStageClick() {
 }
 function pick(id: string) {
   if (moved > 5) return;
-  selectedId.value = selectedId.value === id ? null : id;
+  if (selectedId.value === id) selectedId.value = null;
+  else if (phone.matches) goTo(id);
+  else selectedId.value = id;
 }
+// On a phone the details are a sheet over the lower half of the screen, so the
+// map comes up and the chosen node moves into what is left of it.
+const phone = window.matchMedia("(max-width: 720px)");
 function goTo(id: string) {
   selectedId.value = id;
+  if (phone.matches && !full.value) stage.value?.scrollIntoView({ block: "start", behavior: "smooth" });
   const n = placed.value.get(id);
   if (!n) return;
   smooth.value = true;
   touched = true;
   const k = Math.max(view.value.k, 0.8);
-  view.value = { k, x: size.value.w / 2 - (n.x + NODE_W / 2) * k, y: size.value.h / 2 - (n.y + NODE_H / 2) * k };
+  view.value = { k, x: size.value.w / 2 - (n.x + NODE_W / 2) * k, y: size.value.h * (!phone.matches ? 0.5 : full.value ? 0.25 : 0.15) - (n.y + NODE_H / 2) * k };
 }
 
 function toggleKind(k: NodeKind) {
@@ -216,9 +222,9 @@ async function setFull(on: boolean) {
   fit(false);
 }
 function onKey(e: KeyboardEvent) {
-  if (e.key !== "Escape" || !full.value) return;
+  if (e.key !== "Escape") return;
   if (selectedId.value) selectedId.value = null;
-  else setFull(false);
+  else if (full.value) setFull(false);
 }
 
 function measure() {
@@ -355,10 +361,13 @@ watch(shape, () => {
           </template>
         </div>
 
+        <div v-if="selected" class="veil" @click.stop="selectedId = null" @pointerdown.stop></div>
         <aside v-if="selected" class="panel" @click.stop @pointerdown.stop @wheel.stop>
           <div class="p-head">
             <div class="p-name">{{ selected.label }}</div>
-            <button type="button" aria-label="Close details" @click="selectedId = null">✕</button>
+            <button type="button" aria-label="Close details" @click="selectedId = null">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+            </button>
           </div>
           <div class="p-meta">
             <span class="p-led" :style="{ background: healthColor(selected.health) }"></span>
@@ -664,6 +673,9 @@ watch(shape, () => {
 .empty strong {
   color: var(--pulse-text);
 }
+.veil {
+  display: none;
+}
 .panel {
   position: absolute;
   top: 12px;
@@ -686,7 +698,17 @@ watch(shape, () => {
   justify-content: space-between;
   gap: 8px;
 }
+.p-head svg {
+  width: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
 .p-head button {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
   width: 28px;
   height: 28px;
   margin: -4px -4px 0 0;
@@ -779,10 +801,78 @@ watch(shape, () => {
   .full-btn {
     padding: 0 12px;
   }
+  /* A sheet along the bottom of the screen; a tap above it closes it. */
+  .veil {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 40;
+    background: linear-gradient(transparent 20%, rgba(3, 4, 6, 0.7));
+    cursor: default;
+    touch-action: none;
+  }
   .panel {
-    top: auto;
-    bottom: 12px;
-    max-height: 55%;
+    position: fixed;
+    z-index: 41;
+    inset: auto 0 0;
+    width: auto;
+    max-height: 54vh;
+    max-height: 54dvh;
+    padding: 0 14px calc(14px + env(safe-area-inset-bottom));
+    border-width: 1px 0 0;
+    border-radius: 24px 24px 0 0;
+    overscroll-behavior: contain;
+    animation: rise 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .p-head {
+    position: sticky;
+    top: 0;
+    align-items: center;
+    margin: 0 -14px;
+    padding: 14px 14px 6px 20px;
+    background: var(--pulse-solid);
+  }
+  .p-head button {
+    width: 42px;
+    height: 42px;
+    margin: 0;
+    border-radius: 50%;
+    background: var(--pulse-surface-2);
+    color: var(--pulse-text);
+  }
+  .p-name {
+    font-family: var(--pulse-font-display);
+    font-size: 21px;
+    line-height: 1.2;
+    letter-spacing: -0.02em;
+  }
+  .p-meta,
+  .p-k {
+    margin-left: 6px;
+    font-size: 13.5px;
+  }
+  .panel li button {
+    grid-template-columns: 10px minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 14px;
+    min-height: 50px;
+    padding: 8px 10px 8px 6px;
+    border-radius: 14px;
+    font-size: 15px;
+  }
+  .panel li i {
+    width: 10px;
+    height: 10px;
+    margin: 0;
+  }
+  .panel li em {
+    grid-column: 3;
+    font-size: 12.5px;
+  }
+}
+@keyframes rise {
+  from {
+    transform: translateY(100%);
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -791,6 +881,9 @@ watch(shape, () => {
   }
   .smooth .world {
     transition: none;
+  }
+  .panel {
+    animation: none;
   }
 }
 </style>

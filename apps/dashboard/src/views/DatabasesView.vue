@@ -116,7 +116,7 @@ watch(() => selected.value?.id, () => {
 
 <template>
   <div>
-    <PageHeader title="Databases" subtitle="Found by their ports, images and files. The level in each cylinder is its share of available memory.">
+    <PageHeader title="Databases">
       <template #actions>
         <RefreshButton :loading="loading" :updated-at="updatedAt" :disabled="!selected" @refresh="load" />
       </template>

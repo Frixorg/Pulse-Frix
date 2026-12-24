@@ -24,15 +24,11 @@ Security · Settings
 
 ## Main dashboard (overview)
 
-Answers "Is my infrastructure healthy?" immediately. Top cards: **VPS Health, CPU,
-RAM, Disk, Network, Uptime**. Then rollups:
-
-```text
-Services   17 healthy · 2 degraded · 1 down
-Containers 21 running · 1 unhealthy
-Domains    8 online · 1 SSL expiring
-Alerts     3 critical · 5 warning
-```
+Answers "Is my infrastructure healthy?" immediately. The top row holds the
+server's **health and uptime**, rings for **CPU, RAM and Disk**, and network
+received and sent. Then four cards that open their page: **Services, Containers,
+Domains, Alerts**. Each shows one total, and names a problem only when there is
+one.
 
 Then live graphs (CPU, Memory, Network, Disk, Load) and a recent-events feed.
 
